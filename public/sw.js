@@ -1,8 +1,8 @@
-const CACHE_NAME = 'flashe-photobooth-v1';
+const CACHE_NAME = 'flashe-photobooth-v2';
 const SHELL = [
   '/',
   '/styles.css',
-  '/app.js',
+  '/client.js',
   '/manifest.webmanifest',
   '/icons/favicon.svg',
   '/icons/icon-192.png',

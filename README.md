@@ -177,7 +177,7 @@ vercel.json                Rewrites + function duration
 start.bat                  เปิดแอปบน Windows แบบคลิกเดียว
 public/
   index.html               SPA shell
-  app.js                   หน้าจอทั้งสองฝั่ง (vanilla JS)
+  client.js                หน้าจอทั้งสองฝั่ง (vanilla JS)
   styles.css               ระบบดีไซน์ทั้งหมด
   sw.js                    Service Worker สำหรับ push
   manifest.webmanifest     PWA manifest
@@ -283,8 +283,8 @@ BASE_URL=http://localhost:3100 npm run check
 
 ## ปรับแต่งแบรนด์และข้อความ
 
-- ชื่อ **FLASHÉ** เป็นชื่อตั้งต้น แก้ได้ใน `public/index.html`, `public/app.js`, `public/sw.js`
-- ข้อความ event “งานรับปริญญา · สาขาวิทยาศาสตร์ศึกษา มข.” อยู่ใน `public/app.js` (โปสเตอร์) และ `public/index.html`
+- ชื่อ **FLASHÉ** เป็นชื่อตั้งต้น แก้ได้ใน `public/index.html`, `public/client.js`, `public/sw.js`
+- ข้อความ event “งานรับปริญญา · สาขาวิทยาศาสตร์ศึกษา มข.” อยู่ใน `public/client.js` (โปสเตอร์) และ `public/index.html`
 - สีและฟอนต์ทั้งหมดอยู่ใน `:root` ของ `public/styles.css`
 - ฟอนต์โหลดจาก Google Fonts (Trirong, IBM Plex Sans Thai, Cormorant Garamond, Mali)
   ถ้างานไม่มีอินเทอร์เน็ต ควร self-host ฟอนต์หรือเปลี่ยนเป็น system font

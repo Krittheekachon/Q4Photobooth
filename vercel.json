@@ -1,5 +1,6 @@
 {
   "version": 2,
+  "framework": null,
   "outputDirectory": "public",
   "installCommand": "npm install --omit=dev --no-audit --no-fund",
   "functions": {

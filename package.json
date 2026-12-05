@@ -1,0 +1,24 @@
+{
+  "name": "q4-photobooth",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ระบบจองคิว Photobooth งานรับปริญญา วิทยาศาสตร์ศึกษา มข.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node test/flow.test.js",
+    "check": "node tools/browser-check.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "qrcode": "^1.5.4",
+    "web-push": "^3.6.7"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}

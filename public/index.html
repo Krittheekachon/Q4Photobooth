@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="th" data-motion>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Flashé — คิวถ่ายรูป Photobooth</title>
+    <meta
+      name="description"
+      content="จองคิวถ่ายรูป Photobooth งานรับปริญญา วิทยาศาสตร์ศึกษา มข. ดูคิวและเวลารอแบบเรียลไทม์ พร้อมแจ้งเตือนเมื่อถึงคิว"
+    />
+    <meta name="theme-color" content="#FBF6F1" />
+    <meta name="page-type" content="software" />
+    <meta name="site-kind" content="software" />
+    <meta property="og:title" content="Flashé — คิวถ่ายรูป Photobooth" />
+    <meta
+      property="og:description"
+      content="จองคิวถ่ายรูปจากมือถือ ไม่ต้องยืนรอที่บูธ แจ้งเตือนเมื่อถึงคิว"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/icons/og.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500;1,600&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=Mali:wght@400;500&family=Trirong:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">ไปที่เนื้อหา</a>
+
+    <header class="topbar">
+      <div class="shell topbar__inner">
+        <a class="brand" href="/" data-link aria-label="Flashé Photobooth หน้าแรก">
+          <span class="brand__mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M7 11.5h4l1.8-2.5h6.4l1.8 2.5h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z" />
+              <circle cx="16" cy="17" r="4.2" />
+              <path d="M26 7.2v3M24.5 8.7h3" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span class="brand__type">
+            <span class="brand__name">FLASHÉ</span>
+            <span class="brand__sub">photobooth</span>
+          </span>
+        </a>
+
+        <nav class="topbar__nav" aria-label="เมนูหลัก">
+          <a class="topbar__link" href="/" data-link>หน้าแรก</a>
+          <a class="topbar__link" href="/host" data-link>
+            <span class="topbar__dot" aria-hidden="true"></span>
+            คุมคิว
+          </a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div id="app" aria-live="polite"></div>
+    </main>
+
+    <footer class="footer" id="footer">
+      <div class="shell footer__inner">
+        <div class="footer__brand">
+          <span class="footer__name">FLASHÉ</span>
+          <span class="footer__line">Photobooth · วิทยาศาสตร์ศึกษา มข.</span>
+        </div>
+        <p class="footer__note">
+          ระบบจองคิวสำหรับงานรับปริญญา · ไม่มีระบบล็อกอิน
+        </p>
+      </div>
+    </footer>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

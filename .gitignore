@@ -1,0 +1,10 @@
+node_modules/
+data/
+.env
+.npm-cache/
+.chrome-*/
+.puppeteer-profile/
+shots/
+demo.json
+tmp-demo.txt
+*.log

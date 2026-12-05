@@ -122,6 +122,7 @@ function createApp(options = {}) {
   const realtime = store.mode === 'supabase' ? 'poll' : 'sse';
 
   let pushReady = false;
+  let pushError = null;
   if (vapid?.publicKey && vapid?.privateKey) {
     try {
       webpush.setVapidDetails(
@@ -131,6 +132,7 @@ function createApp(options = {}) {
       );
       pushReady = true;
     } catch (error) {
+      pushError = error.message;
       console.warn('[push] disabled:', error.message);
     }
   }
@@ -513,6 +515,41 @@ function createApp(options = {}) {
       pollGuestMs: realtime === 'poll' ? 5000 : 0
     });
   });
+
+  // Safe, read-only diagnostics for deployment setup. Secrets are never returned.
+  app.get(
+    '/api/health',
+    ah(async (req, res) => {
+      const result = {
+        ok: true,
+        mode: store.mode,
+        realtime,
+        pushReady,
+        env: {
+          supabaseUrl: Boolean(process.env.SUPABASE_URL),
+          serviceRoleKey: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY),
+          vapidPublic: Boolean(process.env.VAPID_PUBLIC_KEY),
+          vapidPrivate: Boolean(process.env.VAPID_PRIVATE_KEY),
+          vapidSubject: Boolean(process.env.VAPID_SUBJECT)
+        }
+      };
+      if (pushError) result.pushError = pushError;
+      if (store.mode === 'supabase') {
+        try {
+          const state = await store.read();
+          result.database = {
+            connected: true,
+            rooms: Object.keys(state.rooms || {}).length
+          };
+        } catch (error) {
+          result.ok = false;
+          result.database = { connected: false, error: error.message };
+          return res.status(503).json(result);
+        }
+      }
+      res.json(result);
+    })
+  );
 
   app.post(
     '/api/rooms',

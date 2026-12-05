@@ -57,6 +57,10 @@ test('serverless app uses polling mode and keeps the queue flow', async () => {
     assert.equal(config.data.pollHostMs, 2500);
     assert.ok(config.data.vapidPublicKey);
 
+    const health = await call(base, '/api/health');
+    assert.equal(health.response.status, 200);
+    assert.equal(health.data.database.connected, true);
+
     const created = await call(base, '/api/rooms', {
       method: 'POST',
       body: { name: 'ห้องทดสอบ Vercel' }

@@ -135,7 +135,10 @@ function isIosBrowser() {
 let CONFIG = {
   vapidPublicKey: null,
   pushReady: false,
-  years: FALLBACK_YEARS
+  years: FALLBACK_YEARS,
+  realtime: 'sse',
+  pollHostMs: 2500,
+  pollGuestMs: 5000
 };
 
 const configPromise = (async () => {
@@ -483,6 +486,43 @@ function openStream(url, handlers) {
   source.addEventListener('error', () => handlers.onStatus?.(false));
   addCleanup(() => source.close());
   return source;
+}
+
+// Vercel functions cannot hold an SSE connection open. In that mode the page
+// re-fetches a small JSON snapshot on a short interval instead.
+function startPolling(task, intervalMs) {
+  let stopped = false;
+  let timer = null;
+  let inFlight = false;
+
+  const tick = async () => {
+    if (stopped || inFlight) return;
+    inFlight = true;
+    try {
+      await task();
+    } catch {
+      /* The next tick retries; pages show their own connection state. */
+    } finally {
+      inFlight = false;
+      if (stopped) return;
+      const delay = document.hidden ? Math.max(intervalMs, 15000) : intervalMs;
+      timer = setTimeout(tick, delay);
+    }
+  };
+
+  const onVisibility = () => {
+    if (document.hidden || stopped) return;
+    clearTimeout(timer);
+    tick();
+  };
+
+  document.addEventListener('visibilitychange', onVisibility);
+  tick();
+  addCleanup(() => {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onVisibility);
+  });
 }
 
 function parseRoute() {
@@ -1407,25 +1447,46 @@ async function renderHostRoom(route, seq) {
   const connection = document.getElementById('host-conn');
   const setConnection = (online) => {
     if (!connection) return;
-    connection.innerHTML = `<span class="live__dot" aria-hidden="true"></span> ${online ? 'เชื่อมต่อแล้ว' : 'กำลังเชื่อมต่อใหม่...'}`;
+    const label =
+      CONFIG.realtime === 'poll'
+        ? online
+          ? 'อัปเดตอัตโนมัติ'
+          : 'กำลังอัปเดต...'
+        : online
+          ? 'เชื่อมต่อแล้ว'
+          : 'กำลังเชื่อมต่อใหม่...';
+    connection.innerHTML = `<span class="live__dot" aria-hidden="true"></span> ${label}`;
     connection.classList.toggle('live--off', !online);
   };
   setConnection(true);
 
+  const applyHostState = (next) => {
+    if (seq !== routeSeq) return;
+    const snapshot = JSON.stringify(next);
+    if (snapshot === lastSnapshot) return;
+    const previous = hostData;
+    hostData = next;
+    lastSnapshot = snapshot;
+    paintHost(next, previous);
+    setConnection(true);
+  };
+
   if (!PREVIEW) {
-    openStream(`/api/host/rooms/${code}/stream?key=${encodeURIComponent(hostKey)}`, {
-      onState: (next) => {
-        if (seq !== routeSeq) return;
-        const snapshot = JSON.stringify(next);
-        if (snapshot === lastSnapshot) return;
-        const previous = hostData;
-        hostData = next;
-        lastSnapshot = snapshot;
-        paintHost(next, previous);
-        setConnection(true);
-      },
-      onStatus: setConnection
-    });
+    if (CONFIG.realtime === 'poll') {
+      startPolling(async () => {
+        try {
+          const next = await api(`/api/host/rooms/${code}`, { hostKey });
+          applyHostState(next);
+        } catch {
+          setConnection(false);
+        }
+      }, CONFIG.pollHostMs || 2500);
+    } else {
+      openStream(`/api/host/rooms/${code}/stream?key=${encodeURIComponent(hostKey)}`, {
+        onState: applyHostState,
+        onStatus: setConnection
+      });
+    }
   }
 
   on(appEl, 'click', async (event) => {
@@ -1544,12 +1605,12 @@ async function renderHostRoom(route, seq) {
 
 function joinRoomMarkup(data, savedTicket) {
   const open = data.room.status === 'open';
-  const pushSupported = canPush();
+  const pushSupported = canPush() && CONFIG.pushReady !== false;
   const iosHint = isIosBrowser();
   const notifyHint = iosHint
     ? 'บน iPhone/iPad ให้เพิ่มเว็บนี้ไปที่หน้าจอโฮมก่อน แล้วจึงเปิดแจ้งเตือน'
     : !pushSupported
-      ? 'การแจ้งเตือนต้องเปิดเว็บผ่าน HTTPS — ตอนนี้ยังจองคิวได้ตามปกติ'
+      ? 'การแจ้งเตือนยังไม่พร้อม หรือต้องเปิดเว็บผ่าน HTTPS — ตอนนี้ยังจองคิวได้ตามปกติ'
       : 'ระบบจะเด้งแจ้งเตือนแม้ไม่ได้เปิดหน้านี้ค้างไว้ (ต้องอนุญาตการแจ้งเตือน)';
   return `
     <div class="shell">
@@ -1710,12 +1771,19 @@ async function renderJoin(route, seq) {
   };
 
   if (!PREVIEW) {
-    openStream(`/api/rooms/${code}/stream`, {
-      onState: (next) => {
-        if (seq !== routeSeq) return;
-        setRoom(next);
-      }
-    });
+    if (CONFIG.realtime === 'poll') {
+      startPolling(async () => {
+        const next = await api(`/api/rooms/${code}`);
+        if (seq === routeSeq) setRoom(next);
+      }, CONFIG.pollGuestMs || 5000);
+    } else {
+      openStream(`/api/rooms/${code}/stream`, {
+        onState: (next) => {
+          if (seq !== routeSeq) return;
+          setRoom(next);
+        }
+      });
+    }
   }
 
   on(nameInput, 'input', () => {
@@ -2074,6 +2142,12 @@ async function getNotifyState() {
   if (PREVIEW) {
     return { supported: false, message: 'โหมดตัวอย่างสำหรับตรวจหน้าจอ' };
   }
+  if (CONFIG.pushReady === false) {
+    return {
+      supported: false,
+      message: 'เซิร์ฟเวอร์ยังไม่ได้ตั้งค่า VAPID สำหรับการแจ้งเตือน'
+    };
+  }
   if (!canPush()) {
     return {
       supported: false,
@@ -2199,12 +2273,18 @@ async function renderTicket(route, seq) {
   }
 
   if (!PREVIEW) {
-    openStream(`/api/entries/${route.id}/stream?token=${encodeURIComponent(token)}`, {
-      onState: (next) => {
-        if (seq !== routeSeq) return;
-        paint(next);
-      }
-    });
+    if (CONFIG.realtime === 'poll') {
+      startPolling(async () => {
+        const next = await api(`/api/entries/${route.id}?token=${encodeURIComponent(token)}`);
+        if (seq === routeSeq) paint(next);
+      }, CONFIG.pollGuestMs || 5000);
+    } else {
+      openStream(`/api/entries/${route.id}/stream?token=${encodeURIComponent(token)}`, {
+        onState: (next) => {
+          if (seq === routeSeq) paint(next);
+        }
+      });
+    }
   }
 
   const refreshTicket = async () => {

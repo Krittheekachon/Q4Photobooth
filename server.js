@@ -7,17 +7,16 @@ const os = require('os');
 const path = require('path');
 const QRCode = require('qrcode');
 const webpush = require('web-push');
+const { createLocalStore } = require('./lib/local-store');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-// Small .env reader so the same file works on a laptop and a small VPS
-// without adding a dependency. Existing environment variables always win.
 function loadDotEnv() {
   const file = path.join(__dirname, '.env');
   if (!fs.existsSync(file)) return;
   for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
     const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)?\s*$/);
-    if (!match || match[1].startsWith('#')) continue;
+    if (!match) continue;
     let value = (match[2] || '').trim();
     if (
       (value.startsWith('"') && value.endsWith('"')) ||
@@ -71,17 +70,38 @@ function safeEqual(a, b) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
-function loadDb(file) {
-  if (!fs.existsSync(file)) return { rooms: {} };
-  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (!parsed || typeof parsed !== 'object' || !parsed.rooms) return { rooms: {} };
-  return parsed;
+function httpError(status, message) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
 }
 
-function loadVapid(dataDir) {
+function withTimeout(promise, ms) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('push request timed out')), ms);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
+}
+
+function loadVapid(dataDir, serverless) {
   const pub = process.env.VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
   if (pub && priv) return { publicKey: pub, privateKey: priv };
+
+  if (serverless) {
+    console.warn('[push] VAPID env vars missing; push is disabled until they are configured.');
+    return null;
+  }
 
   const file = path.join(dataDir, 'vapid.json');
   if (fs.existsSync(file)) {
@@ -95,35 +115,44 @@ function loadVapid(dataDir) {
 }
 
 function createApp(options = {}) {
+  const serverless = Boolean(options.serverless || process.env.VERCEL);
   const dataDir = options.dataDir || process.env.DATA_DIR || path.join(__dirname, 'data');
-  fs.mkdirSync(dataDir, { recursive: true });
+  const store = options.store || createLocalStore(dataDir);
+  const vapid = loadVapid(dataDir, serverless);
+  const realtime = store.mode === 'supabase' ? 'poll' : 'sse';
 
-  const dbFile = path.join(dataDir, 'state.json');
-  const db = loadDb(dbFile);
-  const vapid = loadVapid(dataDir);
   let pushReady = false;
-
-  try {
-    webpush.setVapidDetails(
-      process.env.VAPID_SUBJECT || 'mailto:photobooth@example.com',
-      vapid.publicKey,
-      vapid.privateKey
-    );
-    pushReady = true;
-  } catch (error) {
-    console.warn('[push] disabled:', error.message);
-  }
-
-  function persist() {
-    const temp = `${dbFile}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(db));
-    fs.renameSync(temp, dbFile);
+  if (vapid?.publicKey && vapid?.privateKey) {
+    try {
+      webpush.setVapidDetails(
+        process.env.VAPID_SUBJECT || 'mailto:photobooth@example.com',
+        vapid.publicKey,
+        vapid.privateKey
+      );
+      pushReady = true;
+    } catch (error) {
+      console.warn('[push] disabled:', error.message);
+    }
   }
 
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '24kb' }));
+  // Vercel may parse the JSON body before the function runs. In that case
+  // Express must not try to read the consumed stream a second time.
+  app.use((req, res, next) => {
+    if (req.body !== undefined) {
+      if ((typeof req.body === 'string' || Buffer.isBuffer(req.body)) && req.body.length) {
+        try {
+          req.body = JSON.parse(req.body.toString());
+        } catch {
+          /* Leave a malformed body for route validation. */
+        }
+      }
+      return next();
+    }
+    express.json({ limit: '32kb' })(req, res, next);
+  });
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -149,17 +178,8 @@ function createApp(options = {}) {
     next();
   });
 
-  const rateBuckets = new Map();
-
-  function rateLimited(key, limit, windowMs) {
-    const now = Date.now();
-    const bucket = rateBuckets.get(key) || [];
-    const recent = bucket.filter((time) => now - time < windowMs);
-    if (recent.length >= limit) return true;
-    recent.push(now);
-    rateBuckets.set(key, recent);
-    return false;
-  }
+  const ah = (fn) => (req, res, next) =>
+    Promise.resolve(fn(req, res, next)).catch(next);
 
   function requestOrigin(req) {
     if (process.env.PUBLIC_URL) return process.env.PUBLIC_URL.replace(/\/+$/, '');
@@ -174,12 +194,12 @@ function createApp(options = {}) {
     return `${requestOrigin(req)}/t/${entry.id}?t=${encodeURIComponent(entry.token)}`;
   }
 
-  function findRoom(code) {
-    return db.rooms[String(code || '').toUpperCase()] || null;
+  function findRoom(state, code) {
+    return state.rooms[String(code || '').toUpperCase()] || null;
   }
 
-  function findEntry(entryId) {
-    for (const room of Object.values(db.rooms)) {
+  function findEntry(state, entryId) {
+    for (const room of Object.values(state.rooms)) {
       const entry = room.entries.find((item) => item.id === entryId);
       if (entry) return { room, entry };
     }
@@ -272,7 +292,7 @@ function createApp(options = {}) {
       },
       joinUrl: `${origin}/r/${room.code}`,
       stats: {
-        total: sorted.filter((entry) => !['cancelled'].includes(entry.status)).length,
+        total: sorted.filter((entry) => entry.status !== 'cancelled').length,
         waiting: waiting.length,
         active: active ? 1 : 0,
         done: done.length,
@@ -304,6 +324,8 @@ function createApp(options = {}) {
         }))
     };
   }
+
+  // --- SSE (local mode) ----------------------------------------------------
 
   const sseRooms = new Map();
   const sseEntries = new Map();
@@ -338,13 +360,13 @@ function createApp(options = {}) {
   }
 
   function broadcast(room) {
+    if (realtime !== 'sse') return;
+
     const roomClients = sseRooms.get(room.code);
     if (roomClients) {
       for (const client of roomClients) {
         const payload =
-          client.type === 'host'
-            ? hostState(room, client.origin)
-            : publicRoom(room);
+          client.type === 'host' ? hostState(room, client.origin) : publicRoom(room);
         sendEvent(client.res, 'state', payload);
       }
     }
@@ -357,62 +379,97 @@ function createApp(options = {}) {
     }
   }
 
-  function pushPayload(title, body, url, tag) {
-    return JSON.stringify({
+  let heartbeat = null;
+  if (!serverless) {
+    heartbeat = setInterval(() => {
+      for (const clients of sseRooms.values()) {
+        for (const client of clients) {
+          if (!client.res.writableEnded) client.res.write(': ping\n\n');
+        }
+      }
+      for (const clients of sseEntries.values()) {
+        for (const client of clients) {
+          if (!client.res.writableEnded) client.res.write(': ping\n\n');
+        }
+      }
+    }, 25000);
+    heartbeat.unref();
+  }
+
+  // --- Push ----------------------------------------------------------------
+
+  async function sendPush(entry, title, body, tag) {
+    if (!pushReady || !entry.pushSubscription) return;
+    const payload = JSON.stringify({
       title,
       body,
-      url,
-      tag,
+      url: entry.ticketUrl || '/',
+      tag: tag || `queue-${entry.id}`,
       icon: '/icons/icon-192.png',
       badge: '/icons/badge-72.png'
     });
-  }
 
-  function sendPush(entry, title, body, tag) {
-    if (!pushReady || !entry.pushSubscription) return;
-    const subscription = entry.pushSubscription;
-    const payload = pushPayload(
-      title,
-      body,
-      entry.ticketUrl || '/',
-      tag || `queue-${entry.id}`
-    );
-
-    webpush
-      .sendNotification(subscription, payload, { TTL: 1800, urgency: 'high' })
-      .catch((error) => {
-        if (error.statusCode === 404 || error.statusCode === 410) {
-          entry.pushSubscription = null;
-          try {
-            persist();
-          } catch (saveError) {
-            console.warn('[push] could not save removed subscription:', saveError.message);
-          }
-        } else {
-          console.warn('[push] send failed:', error.statusCode || error.message);
+    try {
+      await withTimeout(
+        webpush.sendNotification(entry.pushSubscription, payload, {
+          TTL: 1800,
+          urgency: 'high'
+        }),
+        5000
+      );
+    } catch (error) {
+      if (error.statusCode === 404 || error.statusCode === 410) {
+        try {
+          await store.mutate((state) => {
+            const found = findEntry(state, entry.id);
+            if (found) found.entry.pushSubscription = null;
+          });
+        } catch {
+          /* A stale subscription is harmless; it will fail again next time. */
         }
-      });
+      } else if (error.statusCode) {
+        console.warn('[push] send failed:', error.statusCode);
+      }
+    }
   }
 
-  function notifyNearby(room) {
-    if (!pushReady) return;
+  function takeNearby(room) {
     const active = room.entries.filter((entry) => ACTIVE_STATUSES.has(entry.status)).length;
     const waiting = room.entries
       .filter((entry) => entry.status === 'waiting')
       .sort((a, b) => a.number - b.number);
+    const near = [];
 
     waiting.forEach((entry, index) => {
       const ahead = active + index;
       if (ahead > 2 || ahead === 0 || entry.nearNotified) return;
       entry.nearNotified = true;
-      const label = ahead === 1 ? 'อีก 1 คิว' : 'อีก 2 คิว';
-      sendPush(
-        entry,
-        `${label}ถึงคุณแล้ว`,
-        `เตรียมตัวที่บูธได้เลย · คิว ${String(entry.number).padStart(2, '0')}`,
-        `near-${entry.id}`
-      );
+      near.push({ entry, ahead });
     });
+
+    return near;
+  }
+
+  async function pushNear(near) {
+    await Promise.allSettled(
+      near.map(({ entry, ahead }) =>
+        sendPush(
+          entry,
+          ahead === 1 ? 'อีก 1 คิวถึงคุณ' : 'อีก 2 คิวถึงคุณ',
+          `เตรียมตัวที่บูธได้เลย · คิว ${String(entry.number).padStart(2, '0')}`,
+          `near-${entry.id}`
+        )
+      )
+    );
+  }
+
+  async function pushCalled(entry) {
+    await sendPush(
+      entry,
+      `ถึงคิวของคุณแล้ว · คิว ${String(entry.number).padStart(2, '0')}`,
+      'กดยืนยันในหน้าเว็บ แล้วไปที่บูธเพื่อแจ้งชื่อ',
+      `call-${entry.id}`
+    );
   }
 
   function callWaiting(room) {
@@ -436,75 +493,78 @@ function createApp(options = {}) {
     res.write('retry: 2500\n\n');
   }
 
-  const heartbeat = setInterval(() => {
-    for (const clients of sseRooms.values()) {
-      for (const client of clients) {
-        if (!client.res.writableEnded) client.res.write(': ping\n\n');
-      }
+  function requireSse(res) {
+    if (realtime !== 'sse') {
+      res.status(501).json({ error: 'โหมดนี้ใช้การอัปเดตแบบ polling' });
+      return false;
     }
-    for (const clients of sseEntries.values()) {
-      for (const client of clients) {
-        if (!client.res.writableEnded) client.res.write(': ping\n\n');
-      }
-    }
-  }, 25000);
-  heartbeat.unref();
+    return true;
+  }
 
   // --- API -----------------------------------------------------------------
 
   app.get('/api/config', (req, res) => {
     res.json({
-      vapidPublicKey: vapid.publicKey,
+      vapidPublicKey: vapid?.publicKey || null,
       pushReady,
-      years: Object.entries(YEARS).map(([id, label]) => ({ id, label }))
+      years: Object.entries(YEARS).map(([id, label]) => ({ id, label })),
+      realtime,
+      pollHostMs: realtime === 'poll' ? 2500 : 0,
+      pollGuestMs: realtime === 'poll' ? 5000 : 0
     });
   });
 
-  app.post('/api/rooms', (req, res) => {
-    if (rateLimited(`create:${req.ip}`, 5, 60000)) {
-      return res.status(429).json({ error: 'สร้างห้องบ่อยเกินไป กรุณารอสักครู่' });
-    }
-    const name = cleanText(req.body?.name, 60);
-    if (name.length < 1) {
-      return res.status(400).json({ error: 'กรุณาใส่ชื่อห้องคิว' });
-    }
+  app.post(
+    '/api/rooms',
+    ah(async (req, res) => {
+      const name = cleanText(req.body?.name, 60);
+      if (name.length < 1) throw httpError(400, 'กรุณาใส่ชื่อห้องคิว');
 
-    let code;
-    do {
-      code = Array.from({ length: 5 }, () =>
-        CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)]
-      ).join('');
-    } while (db.rooms[code]);
+      const { result } = await store.mutate((state) => {
+        let code;
+        do {
+          code = Array.from({ length: 5 }, () =>
+            CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)]
+          ).join('');
+        } while (state.rooms[code]);
 
-    const room = {
-      code,
-      name,
-      hostKey: randomToken(24),
-      status: 'open',
-      createdAt: nowIso(),
-      seq: 0,
-      entries: []
-    };
-    db.rooms[code] = room;
-    persist();
+        const room = {
+          code,
+          name,
+          hostKey: randomToken(24),
+          status: 'open',
+          createdAt: nowIso(),
+          seq: 0,
+          entries: []
+        };
+        state.rooms[code] = room;
+        return { room, hostKey: room.hostKey };
+      });
 
-    res.status(201).json({
-      room: publicRoom(room).room,
-      hostKey: room.hostKey,
-      joinUrl: joinUrl(req, room)
-    });
-  });
+      res.status(201).json({
+        room: publicRoom(result.room).room,
+        hostKey: result.hostKey,
+        joinUrl: joinUrl(req, result.room)
+      });
+    })
+  );
 
-  app.get('/api/rooms/:code', (req, res) => {
-    const room = findRoom(req.params.code);
-    if (!room) return res.status(404).json({ error: 'ไม่พบห้องคิวนี้' });
-    res.json({ ...publicRoom(room), joinUrl: joinUrl(req, room) });
-  });
+  app.get(
+    '/api/rooms/:code',
+    ah(async (req, res) => {
+      const state = await store.read();
+      const room = findRoom(state, req.params.code);
+      if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
+      res.json({ ...publicRoom(room), joinUrl: joinUrl(req, room) });
+    })
+  );
 
-  app.get('/api/rooms/:code/qr.png', async (req, res, next) => {
-    try {
-      const room = findRoom(req.params.code);
-      if (!room) return res.status(404).json({ error: 'ไม่พบห้องคิวนี้' });
+  app.get(
+    '/api/rooms/:code/qr.png',
+    ah(async (req, res) => {
+      const state = await store.read();
+      const room = findRoom(state, req.params.code);
+      if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
       const requested = Number.parseInt(req.query.size, 10);
       const size = Math.min(1200, Math.max(240, Number.isFinite(requested) ? requested : 640));
       const buffer = await QRCode.toBuffer(joinUrl(req, room), {
@@ -517,306 +577,388 @@ function createApp(options = {}) {
       res.setHeader('Content-Type', 'image/png');
       res.setHeader('Cache-Control', 'public, max-age=300');
       res.send(buffer);
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/rooms/:code/entries', (req, res) => {
-    if (rateLimited(`join:${req.ip}`, 15, 60000)) {
-      return res.status(429).json({ error: 'จองคิวบ่อยเกินไป กรุณารอสักครู่' });
-    }
-    const room = findRoom(req.params.code);
-    if (!room) return res.status(404).json({ error: 'ไม่พบห้องคิวนี้' });
-    if (room.status !== 'open') {
-      return res.status(409).json({ error: 'ห้องนี้ปิดรับคิวแล้ว' });
-    }
-    if (room.entries.filter((entry) => WAITING_STATUSES.has(entry.status)).length >= MAX_QUEUE) {
-      return res.status(409).json({ error: 'คิวเต็มแล้ว กรุณาสอบถามเจ้าหน้าที่' });
-    }
-
-    const name = cleanText(req.body?.name, 50);
-    const year = String(req.body?.year || '');
-    if (name.length < 1) return res.status(400).json({ error: 'กรุณาใส่ชื่อผู้จอง' });
-    if (!YEARS[year]) return res.status(400).json({ error: 'กรุณาเลือกชั้นปี' });
-
-    room.seq += 1;
-    const entry = {
-      id: crypto.randomUUID(),
-      token: randomToken(18),
-      number: room.seq,
-      name,
-      year,
-      status: 'waiting',
-      joinedAt: nowIso(),
-      calledAt: null,
-      comingAt: null,
-      servingAt: null,
-      doneAt: null,
-      skippedAt: null,
-      nearNotified: false,
-      pushSubscription: null,
-      ticketUrl: ''
-    };
-    entry.ticketUrl = ticketUrl(req, entry);
-    room.entries.push(entry);
-    persist();
-    broadcast(room);
-
-    res.status(201).json({
-      ticket: viewEntry(room, entry),
-      token: entry.token,
-      ticketUrl: entry.ticketUrl
-    });
-  });
-
-  function entryAuth(req, res, next) {
-    const found = findEntry(req.params.id);
-    if (!found) return res.status(404).json({ error: 'ไม่พบคิวนี้' });
-    const token = req.get('x-entry-token') || req.query.token || '';
-    if (!safeEqual(token, found.entry.token)) {
-      return res.status(401).json({ error: 'ลิงก์คิวนี้ไม่ถูกต้อง' });
-    }
-    req.room = found.room;
-    req.entry = found.entry;
-    next();
-  }
-
-  app.get('/api/entries/:id', entryAuth, (req, res) => {
-    res.json({ ...viewEntry(req.room, req.entry), ticketUrl: req.entry.ticketUrl });
-  });
-
-  app.post('/api/entries/:id/coming', entryAuth, (req, res) => {
-    if (req.entry.status !== 'called') {
-      return res.status(409).json({ error: 'คิวนี้ยังไม่ถูกเรียก หรือถูกดำเนินการแล้ว' });
-    }
-    req.entry.status = 'coming';
-    req.entry.comingAt = nowIso();
-    persist();
-    broadcast(req.room);
-    res.json(viewEntry(req.room, req.entry));
-  });
-
-  app.post('/api/entries/:id/cancel', entryAuth, (req, res) => {
-    if (!['waiting', 'called', 'coming'].includes(req.entry.status)) {
-      return res.status(409).json({ error: 'ไม่สามารถยกเลิกคิวนี้ได้แล้ว' });
-    }
-    req.entry.status = 'cancelled';
-    req.entry.cancelledAt = nowIso();
-    persist();
-    broadcast(req.room);
-    notifyNearby(req.room);
-    res.json({ ok: true });
-  });
-
-  app.post('/api/entries/:id/push', entryAuth, (req, res) => {
-    const subscription = req.body?.subscription;
-    const endpoint = subscription?.endpoint;
-    const p256dh = subscription?.keys?.p256dh;
-    const auth = subscription?.keys?.auth;
-    if (
-      typeof endpoint !== 'string' ||
-      !endpoint.startsWith('https://') ||
-      endpoint.length > 1000 ||
-      typeof p256dh !== 'string' ||
-      typeof auth !== 'string'
-    ) {
-      return res.status(400).json({ error: 'ข้อมูลการแจ้งเตือนไม่ถูกต้อง' });
-    }
-    req.entry.pushSubscription = {
-      endpoint,
-      expirationTime: subscription.expirationTime || null,
-      keys: { p256dh, auth }
-    };
-    persist();
-    res.json({ ok: true });
-  });
-
-  app.get('/api/rooms/:code/stream', (req, res) => {
-    const room = findRoom(req.params.code);
-    if (!room) return res.status(404).json({ error: 'ไม่พบห้องคิวนี้' });
-    sseHeaders(res);
-    const client = { res, type: 'public' };
-    subscribeRoom(room.code, client);
-    sendEvent(res, 'state', publicRoom(room));
-    req.on('close', () => unsubscribeRoom(room.code, client));
-  });
-
-  app.get('/api/entries/:id/stream', (req, res) => {
-    const found = findEntry(req.params.id);
-    if (!found) return res.status(404).json({ error: 'ไม่พบคิวนี้' });
-    const token = req.query.token || '';
-    if (!safeEqual(token, found.entry.token)) {
-      return res.status(401).json({ error: 'ลิงก์คิวนี้ไม่ถูกต้อง' });
-    }
-    sseHeaders(res);
-    const client = { res };
-    subscribeEntry(found.entry.id, client);
-    sendEvent(res, 'state', viewEntry(found.room, found.entry));
-    req.on('close', () => unsubscribeEntry(found.entry.id, client));
-  });
-
-  function hostAuth(req, res, next) {
-    const room = findRoom(req.params.code);
-    if (!room) return res.status(404).json({ error: 'ไม่พบห้องคิวนี้' });
-    const key = req.get('x-host-key') || req.query.key || '';
-    if (!safeEqual(key, room.hostKey)) {
-      return res.status(401).json({ error: 'ไม่มีสิทธิ์เข้าห้องนี้' });
-    }
-    req.room = room;
-    next();
-  }
-
-  app.get('/api/host/rooms/:code', hostAuth, (req, res) => {
-    res.json(hostState(req.room, requestOrigin(req)));
-  });
-
-  app.get('/api/host/rooms/:code/stream', hostAuth, (req, res) => {
-    sseHeaders(res);
-    const client = {
-      res,
-      type: 'host',
-      origin: requestOrigin(req)
-    };
-    subscribeRoom(req.room.code, client);
-    sendEvent(res, 'state', hostState(req.room, client.origin));
-    req.on('close', () => unsubscribeRoom(req.room.code, client));
-  });
-
-  app.post('/api/host/rooms/:code/call-next', hostAuth, (req, res) => {
-    const active = req.room.entries.find((entry) => ACTIVE_STATUSES.has(entry.status));
-    if (active) {
-      return res.status(409).json({ error: 'มีคิวที่กำลังดำเนินอยู่ กรุณาจบคิวก่อน' });
-    }
-    const next = callWaiting(req.room);
-    if (!next) return res.status(409).json({ error: 'ยังไม่มีคิวที่รออยู่' });
-
-    persist();
-    broadcast(req.room);
-    sendPush(
-      next,
-      `ถึงคิวของคุณแล้ว · คิว ${String(next.number).padStart(2, '0')}`,
-      `กดยืนยันในหน้าเว็บ แล้วไปที่บูธเพื่อแจ้งชื่อ`,
-      `call-${next.id}`
-    );
-    notifyNearby(req.room);
-    res.json(hostState(req.room, requestOrigin(req)));
-  });
-
-  app.post('/api/host/rooms/:code/entries/:id/arrive', hostAuth, (req, res) => {
-    const entry = req.room.entries.find((item) => item.id === req.params.id);
-    if (!entry) return res.status(404).json({ error: 'ไม่พบคิวนี้' });
-    if (!['called', 'coming'].includes(entry.status)) {
-      return res.status(409).json({ error: 'คิวนี้ยังไม่พร้อมรับ หรือรับไปแล้ว' });
-    }
-    entry.status = 'serving';
-    entry.servingAt = nowIso();
-    persist();
-    broadcast(req.room);
-    sendPush(
-      entry,
-      'ยืนยันรับคิวแล้ว',
-      'เข้าบูธถ่ายรูปได้เลย · ขอให้สนุกนะ',
-      `arrive-${entry.id}`
-    );
-    res.json(hostState(req.room, requestOrigin(req)));
-  });
-
-  app.post('/api/host/rooms/:code/entries/:id/done', hostAuth, (req, res) => {
-    const entry = req.room.entries.find((item) => item.id === req.params.id);
-    if (!entry) return res.status(404).json({ error: 'ไม่พบคิวนี้' });
-    if (entry.status !== 'serving') {
-      return res.status(409).json({ error: 'คิวนี้ยังไม่ได้รับการยืนยันรับคิว' });
-    }
-    entry.status = 'done';
-    entry.doneAt = nowIso();
-
-    let next = null;
-    if (req.body?.callNext !== false) {
-      next = callWaiting(req.room);
-    }
-    persist();
-    broadcast(req.room);
-    if (next) {
-      sendPush(
-        next,
-        `ถึงคิวของคุณแล้ว · คิว ${String(next.number).padStart(2, '0')}`,
-        `กดยืนยันในหน้าเว็บ แล้วไปที่บูธเพื่อแจ้งชื่อ`,
-        `call-${next.id}`
-      );
-    }
-    notifyNearby(req.room);
-    res.json(hostState(req.room, requestOrigin(req)));
-  });
-
-  app.post('/api/host/rooms/:code/entries/:id/skip', hostAuth, (req, res) => {
-    const entry = req.room.entries.find((item) => item.id === req.params.id);
-    if (!entry) return res.status(404).json({ error: 'ไม่พบคิวนี้' });
-    if (!['waiting', 'called', 'coming'].includes(entry.status)) {
-      return res.status(409).json({ error: 'คิวนี้ข้ามไม่ได้แล้ว' });
-    }
-    const wasActive = ACTIVE_STATUSES.has(entry.status);
-    entry.status = 'skipped';
-    entry.skippedAt = nowIso();
-    persist();
-    broadcast(req.room);
-    if (wasActive) {
-      sendPush(
-        entry,
-        'คิวของคุณถูกข้าม',
-        'หากยังอยู่ที่งาน กรุณาสอบถามเจ้าหน้าที่ที่บูธ',
-        `skip-${entry.id}`
-      );
-    }
-    notifyNearby(req.room);
-    res.json(hostState(req.room, requestOrigin(req)));
-  });
-
-  app.post('/api/host/rooms/:code/status', hostAuth, (req, res) => {
-    const status = req.body?.status;
-    if (!['open', 'paused'].includes(status)) {
-      return res.status(400).json({ error: 'สถานะห้องไม่ถูกต้อง' });
-    }
-    req.room.status = status;
-    persist();
-    broadcast(req.room);
-    res.json(hostState(req.room, requestOrigin(req)));
-  });
-
-  // --- Static files ---------------------------------------------------------
-
-  app.use(
-    express.static(PUBLIC_DIR, {
-      extensions: ['html'],
-      setHeaders(res, filePath) {
-        if (filePath.endsWith('sw.js') || filePath.endsWith('index.html')) {
-          res.setHeader('Cache-Control', 'no-cache');
-        }
-      }
     })
   );
 
-  app.use('/api', (req, res) => {
-    res.status(404).json({ error: 'ไม่พบ API นี้' });
-  });
+  app.post(
+    '/api/rooms/:code/entries',
+    ah(async (req, res) => {
+      const name = cleanText(req.body?.name, 50);
+      const year = String(req.body?.year || '');
+      if (name.length < 1) throw httpError(400, 'กรุณาใส่ชื่อผู้จอง');
+      if (!YEARS[year]) throw httpError(400, 'กรุณาเลือกชั้นปี');
 
-  app.get('*', (req, res, next) => {
-    if (path.extname(req.path)) return next();
-    res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
-  });
+      const { result } = await store.mutate((state) => {
+        const room = findRoom(state, req.params.code);
+        if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
+        if (room.status !== 'open') throw httpError(409, 'ห้องนี้ปิดรับคิวแล้ว');
+        if (
+          room.entries.filter((entry) => WAITING_STATUSES.has(entry.status)).length >=
+          MAX_QUEUE
+        ) {
+          throw httpError(409, 'คิวเต็มแล้ว กรุณาสอบถามเจ้าหน้าที่');
+        }
 
-  app.use((req, res) => {
-    res.status(404).sendFile(path.join(PUBLIC_DIR, 'index.html'));
-  });
+        room.seq += 1;
+        const entry = {
+          id: crypto.randomUUID(),
+          token: randomToken(18),
+          number: room.seq,
+          name,
+          year,
+          status: 'waiting',
+          joinedAt: nowIso(),
+          calledAt: null,
+          comingAt: null,
+          servingAt: null,
+          doneAt: null,
+          skippedAt: null,
+          nearNotified: false,
+          pushSubscription: null,
+          ticketUrl: ''
+        };
+        entry.ticketUrl = ticketUrl(req, entry);
+        room.entries.push(entry);
+        return { room, entry, token: entry.token };
+      });
+
+      broadcast(result.room);
+      res.status(201).json({
+        ticket: viewEntry(result.room, result.entry),
+        token: result.token,
+        ticketUrl: result.entry.ticketUrl
+      });
+    })
+  );
+
+  async function entryAuth(req, res, next) {
+    const state = await store.read();
+    const found = findEntry(state, req.params.id);
+    if (!found) throw httpError(404, 'ไม่พบคิวนี้');
+    const token = req.get('x-entry-token') || req.query.token || '';
+    if (!safeEqual(token, found.entry.token)) {
+      throw httpError(401, 'ลิงก์คิวนี้ไม่ถูกต้อง');
+    }
+    req.state = state;
+    req.roomCode = found.room.code;
+    req.entryId = found.entry.id;
+    next();
+  }
+
+  function requireEntryToken(req, entry) {
+    const token = req.get('x-entry-token') || req.query.token || '';
+    if (!safeEqual(token, entry.token)) throw httpError(401, 'ลิงก์คิวนี้ไม่ถูกต้อง');
+  }
+
+  app.get(
+    '/api/entries/:id',
+    ah(entryAuth),
+    ah(async (req, res) => {
+      const room = findRoom(req.state, req.roomCode);
+      const entry = room.entries.find((item) => item.id === req.entryId);
+      res.json({ ...viewEntry(room, entry), ticketUrl: entry.ticketUrl });
+    })
+  );
+
+  app.post(
+    '/api/entries/:id/coming',
+    ah(entryAuth),
+    ah(async (req, res) => {
+      const { result } = await store.mutate((state) => {
+        const found = findEntry(state, req.params.id);
+        if (!found) throw httpError(404, 'ไม่พบคิวนี้');
+        requireEntryToken(req, found.entry);
+        if (found.entry.status !== 'called') {
+          throw httpError(409, 'คิวนี้ยังไม่ถูกเรียก หรือถูกดำเนินการแล้ว');
+        }
+        found.entry.status = 'coming';
+        found.entry.comingAt = nowIso();
+        return found;
+      });
+      broadcast(result.room);
+      res.json(viewEntry(result.room, result.entry));
+    })
+  );
+
+  app.post(
+    '/api/entries/:id/cancel',
+    ah(entryAuth),
+    ah(async (req, res) => {
+      const { result } = await store.mutate((state) => {
+        const found = findEntry(state, req.params.id);
+        if (!found) throw httpError(404, 'ไม่พบคิวนี้');
+        requireEntryToken(req, found.entry);
+        if (!['waiting', 'called', 'coming'].includes(found.entry.status)) {
+          throw httpError(409, 'ไม่สามารถยกเลิกคิวนี้ได้แล้ว');
+        }
+        found.entry.status = 'cancelled';
+        found.entry.cancelledAt = nowIso();
+        const near = takeNearby(found.room);
+        return { ...found, near };
+      });
+      broadcast(result.room);
+      await pushNear(result.near);
+      res.json({ ok: true });
+    })
+  );
+
+  app.post(
+    '/api/entries/:id/push',
+    ah(entryAuth),
+    ah(async (req, res) => {
+      const subscription = req.body?.subscription;
+      const endpoint = subscription?.endpoint;
+      const p256dh = subscription?.keys?.p256dh;
+      const auth = subscription?.keys?.auth;
+      if (
+        typeof endpoint !== 'string' ||
+        !endpoint.startsWith('https://') ||
+        endpoint.length > 1000 ||
+        typeof p256dh !== 'string' ||
+        typeof auth !== 'string'
+      ) {
+        throw httpError(400, 'ข้อมูลการแจ้งเตือนไม่ถูกต้อง');
+      }
+      await store.mutate((state) => {
+        const found = findEntry(state, req.params.id);
+        if (!found) throw httpError(404, 'ไม่พบคิวนี้');
+        requireEntryToken(req, found.entry);
+        found.entry.pushSubscription = {
+          endpoint,
+          expirationTime: subscription.expirationTime || null,
+          keys: { p256dh, auth }
+        };
+      });
+      res.json({ ok: true });
+    })
+  );
+
+  app.get(
+    '/api/rooms/:code/stream',
+    ah(async (req, res) => {
+      if (!requireSse(res)) return;
+      const state = await store.read();
+      const room = findRoom(state, req.params.code);
+      if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
+      sseHeaders(res);
+      const client = { res, type: 'public' };
+      subscribeRoom(room.code, client);
+      sendEvent(res, 'state', publicRoom(room));
+      req.on('close', () => unsubscribeRoom(room.code, client));
+    })
+  );
+
+  app.get(
+    '/api/entries/:id/stream',
+    ah(async (req, res) => {
+      if (!requireSse(res)) return;
+      const state = await store.read();
+      const found = findEntry(state, req.params.id);
+      if (!found) throw httpError(404, 'ไม่พบคิวนี้');
+      const token = req.query.token || '';
+      if (!safeEqual(token, found.entry.token)) throw httpError(401, 'ลิงก์คิวนี้ไม่ถูกต้อง');
+      sseHeaders(res);
+      const client = { res };
+      subscribeEntry(found.entry.id, client);
+      sendEvent(res, 'state', viewEntry(found.room, found.entry));
+      req.on('close', () => unsubscribeEntry(found.entry.id, client));
+    })
+  );
+
+  async function hostAuth(req, res, next) {
+    const state = await store.read();
+    const room = findRoom(state, req.params.code);
+    if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
+    const key = req.get('x-host-key') || req.query.key || '';
+    if (!safeEqual(key, room.hostKey)) throw httpError(401, 'ไม่มีสิทธิ์เข้าห้องนี้');
+    req.state = state;
+    req.roomCode = room.code;
+    next();
+  }
+
+  app.get(
+    '/api/host/rooms/:code',
+    ah(hostAuth),
+    ah(async (req, res) => {
+      const room = findRoom(req.state, req.roomCode);
+      res.json(hostState(room, requestOrigin(req)));
+    })
+  );
+
+  app.get(
+    '/api/host/rooms/:code/stream',
+    ah(hostAuth),
+    ah(async (req, res) => {
+      if (!requireSse(res)) return;
+      const room = findRoom(req.state, req.roomCode);
+      sseHeaders(res);
+      const client = { res, type: 'host', origin: requestOrigin(req) };
+      subscribeRoom(room.code, client);
+      sendEvent(res, 'state', hostState(room, client.origin));
+      req.on('close', () => unsubscribeRoom(room.code, client));
+    })
+  );
+
+  app.post(
+    '/api/host/rooms/:code/call-next',
+    ah(hostAuth),
+    ah(async (req, res) => {
+      const { result } = await store.mutate((state) => {
+        const room = findRoom(state, req.roomCode);
+        const active = room.entries.find((entry) => ACTIVE_STATUSES.has(entry.status));
+        if (active) throw httpError(409, 'มีคิวที่กำลังดำเนินอยู่ กรุณาจบคิวก่อน');
+        const next = callWaiting(room);
+        if (!next) throw httpError(409, 'ยังไม่มีคิวที่รออยู่');
+        return { room, next, near: takeNearby(room) };
+      });
+      broadcast(result.room);
+      await pushCalled(result.next);
+      await pushNear(result.near);
+      res.json(hostState(result.room, requestOrigin(req)));
+    })
+  );
+
+  app.post(
+    '/api/host/rooms/:code/entries/:id/arrive',
+    ah(hostAuth),
+    ah(async (req, res) => {
+      const { result } = await store.mutate((state) => {
+        const room = findRoom(state, req.roomCode);
+        const entry = room.entries.find((item) => item.id === req.params.id);
+        if (!entry) throw httpError(404, 'ไม่พบคิวนี้');
+        if (!['called', 'coming'].includes(entry.status)) {
+          throw httpError(409, 'คิวนี้ยังไม่พร้อมรับ หรือรับไปแล้ว');
+        }
+        entry.status = 'serving';
+        entry.servingAt = nowIso();
+        return { room, entry, near: takeNearby(room) };
+      });
+      broadcast(result.room);
+      await sendPush(
+        result.entry,
+        'ยืนยันรับคิวแล้ว',
+        'เข้าบูธถ่ายรูปได้เลย · ขอให้สนุกนะ',
+        `arrive-${result.entry.id}`
+      );
+      await pushNear(result.near);
+      res.json(hostState(result.room, requestOrigin(req)));
+    })
+  );
+
+  app.post(
+    '/api/host/rooms/:code/entries/:id/done',
+    ah(hostAuth),
+    ah(async (req, res) => {
+      const { result } = await store.mutate((state) => {
+        const room = findRoom(state, req.roomCode);
+        const entry = room.entries.find((item) => item.id === req.params.id);
+        if (!entry) throw httpError(404, 'ไม่พบคิวนี้');
+        if (entry.status !== 'serving') {
+          throw httpError(409, 'คิวนี้ยังไม่ได้รับการยืนยันรับคิว');
+        }
+        entry.status = 'done';
+        entry.doneAt = nowIso();
+        let next = null;
+        if (req.body?.callNext !== false) next = callWaiting(room);
+        return { room, next, near: takeNearby(room) };
+      });
+      broadcast(result.room);
+      if (result.next) await pushCalled(result.next);
+      await pushNear(result.near);
+      res.json(hostState(result.room, requestOrigin(req)));
+    })
+  );
+
+  app.post(
+    '/api/host/rooms/:code/entries/:id/skip',
+    ah(hostAuth),
+    ah(async (req, res) => {
+      const { result } = await store.mutate((state) => {
+        const room = findRoom(state, req.roomCode);
+        const entry = room.entries.find((item) => item.id === req.params.id);
+        if (!entry) throw httpError(404, 'ไม่พบคิวนี้');
+        if (!['waiting', 'called', 'coming'].includes(entry.status)) {
+          throw httpError(409, 'คิวนี้ข้ามไม่ได้แล้ว');
+        }
+        const wasActive = ACTIVE_STATUSES.has(entry.status);
+        entry.status = 'skipped';
+        entry.skippedAt = nowIso();
+        return { room, entry, wasActive, near: takeNearby(room) };
+      });
+      broadcast(result.room);
+      if (result.wasActive) {
+        await sendPush(
+          result.entry,
+          'คิวของคุณถูกข้าม',
+          'หากยังอยู่ที่งาน กรุณาสอบถามเจ้าหน้าที่ที่บูธ',
+          `skip-${result.entry.id}`
+        );
+      }
+      await pushNear(result.near);
+      res.json(hostState(result.room, requestOrigin(req)));
+    })
+  );
+
+  app.post(
+    '/api/host/rooms/:code/status',
+    ah(hostAuth),
+    ah(async (req, res) => {
+      const status = req.body?.status;
+      if (!['open', 'paused'].includes(status)) throw httpError(400, 'สถานะห้องไม่ถูกต้อง');
+      const { result } = await store.mutate((state) => {
+        const room = findRoom(state, req.roomCode);
+        room.status = status;
+        return { room };
+      });
+      broadcast(result.room);
+      res.json(hostState(result.room, requestOrigin(req)));
+    })
+  );
+
+  // --- Static files (local mode) ------------------------------------------
+
+  if (!serverless) {
+    app.use(
+      express.static(PUBLIC_DIR, {
+        extensions: ['html'],
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('sw.js') || filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        }
+      })
+    );
+
+    app.use('/api', (req, res) => {
+      res.status(404).json({ error: 'ไม่พบ API นี้' });
+    });
+
+    app.get('*', (req, res, next) => {
+      if (path.extname(req.path)) return next();
+      res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
+    });
+
+    app.use((req, res) => {
+      res.status(404).sendFile(path.join(PUBLIC_DIR, 'index.html'));
+    });
+  } else {
+    app.use('/api', (req, res) => {
+      res.status(404).json({ error: 'ไม่พบ API นี้' });
+    });
+  }
 
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
-    console.error('[server]', error);
-    res.status(500).json({ error: 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง' });
+    const status = Number(error.status) || 500;
+    if (status >= 500) console.error('[server]', error);
+    res.status(status).json({
+      error: status >= 500 ? 'เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง' : error.message
+    });
   });
 
+  app.locals.store = store;
   app.locals.close = () => {
-    clearInterval(heartbeat);
+    if (heartbeat) clearInterval(heartbeat);
     for (const clients of sseRooms.values()) {
       for (const client of clients) client.res.end();
     }
@@ -838,7 +980,7 @@ function start() {
         if (card.family === 'IPv4' && !card.internal) addresses.push(card.address);
       }
     }
-    console.log(`\n  Flashé Photobooth`);
+    console.log('\n  Flashé Photobooth');
     console.log(`  Local   http://localhost:${port}`);
     for (const address of addresses) console.log(`  LAN     http://${address}:${port}`);
     console.log(`\n  Host console: http://localhost:${port}/host`);

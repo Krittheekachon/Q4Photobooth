@@ -1,0 +1,10 @@
+node_modules
+data
+shots
+.git
+.vercel
+.puppeteer-profile
+.npm-cache
+test
+tools
+.env

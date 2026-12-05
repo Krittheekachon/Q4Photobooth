@@ -6,11 +6,66 @@
 - **ผู้ร่วมงาน** — สแกน QR, กรอกชื่อ + ชั้นปี, ดูคิวและเวลารอ, รับแจ้งเตือน, กดยืนยันว่าจะไปที่บูธ
 - **คนคุมคิว** — เปิดห้อง, ปริ้น QR, ดูลำดับ, เรียกคิว, ยืนยันรับคิว, ถ่ายเสร็จแล้วไปคิวถัดไป
 
-ข้อมูลคิวอัปเดตแบบเรียลไทม์ผ่าน SSE และส่ง Web Push เมื่อถึงคิว (ต้องเปิดเว็บผ่าน HTTPS)
+ข้อมูลคิวอัปเดตเรียลไทม์ (SSE เมื่อรันบนเครื่อง/VPS, polling เมื่อรันบน Vercel)
+และส่ง Web Push เมื่อถึงคิว (ต้องเปิดเว็บผ่าน HTTPS)
 
 ---
 
-## เริ่มใช้งานใน 3 นาที
+## Deploy บน Vercel + Supabase
+
+โหมดนี้เหมาะกับงานที่ต้องการลิงก์ HTTPS ถาวรและไม่ต้องเปิดคอมไว้ที่บูธ
+โดยใช้ **Vercel** เป็นหน้าเว็บ + API และ **Supabase** เก็บ state คิว
+
+> Vercel ไม่มี persistent disk และไม่เหมาะกับ SSE connection ค้าง
+> โหมดนี้จึงเก็บ state ใน Supabase และให้หน้าเว็บ polling ทุก 2.5–5 วินาที
+
+### 1. สร้าง Supabase project
+
+1. สมัคร/เข้า <https://supabase.com> แล้วสร้าง project ใหม่ (free tier พอสำหรับงานหนึ่งวัน)
+2. ไปที่ **SQL Editor** → วางเนื้อหาจาก [`supabase/schema.sql`](supabase/schema.sql) → Run
+3. ไปที่ **Project Settings → API** เก็บค่า:
+   - `Project URL`
+   - `service_role` key (อยู่ใต้ Project API keys — **ห้ามใส่ฝั่ง browser**)
+
+### 2. สร้าง VAPID keys สำหรับ push
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+เก็บ `Public Key` และ `Private Key` ไว้
+
+### 3. Import repo เข้า Vercel
+
+1. เข้า <https://vercel.com/new> → Import `Krittheekachon/Q4Photobooth`
+2. Framework Preset: **Other**
+3. ใส่ Environment Variables:
+
+| Key | Value |
+|---|---|
+| `SUPABASE_URL` | `https://xxxx.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | service_role key |
+| `VAPID_PUBLIC_KEY` | public key จากขั้นตอนที่ 2 |
+| `VAPID_PRIVATE_KEY` | private key จากขั้นตอนที่ 2 |
+| `VAPID_SUBJECT` | `mailto:your-email@example.com` |
+| `PUBLIC_URL` | `https://your-project.vercel.app` |
+
+4. กด Deploy
+
+หลัง deploy เปิด `https://your-project.vercel.app/host` → เปิดห้อง → เปิด QR → ทดสอบสแกนด้วยมือถือ
+
+### หมายเหตุโหมด Vercel
+
+- หน้าเว็บใช้ polling: คนคุมคิวทุก ~2.5 วินาที, ผู้ใช้ทุก ~5 วินาที
+- ไม่มี SSE บน Vercel (ฟังก์ชันมีเวลาจำกัด)
+- `SUPABASE_SERVICE_ROLE_KEY` ใช้เฉพาะฝั่ง server ไม่ถูกส่งไป browser
+- ตาราง `app_state` ไม่มี policy สำหรับ anon — browser อ่านตรงไม่ได้
+- ถ้าไม่ตั้ง `VAPID_*` ระบบจะปิดการแจ้งเตือนไว้ก่อน (ปุ่มแจ้งเตือนจะแสดงว่าไม่พร้อม) เพื่อไม่ให้ผู้ใช้เข้าใจผิด
+- ถ้าไม่ตั้ง `PUBLIC_URL` QR จะใช้โดเมนจาก request ซึ่งอาจเป็น preview URL
+
+---
+
+## เริ่มใช้งานใน 3 นาที (โหมด local)
 
 ```bash
 npm install
@@ -53,7 +108,8 @@ npm start
 
 - เปิดเว็บผ่าน **HTTPS** (หรือ `localhost` บนเครื่องที่รันเซิร์ฟเวอร์)
 - ผู้ใช้กด **อนุญาตการแจ้งเตือน** ตอนจอง หรือกดเปิดในหน้าคิว
-- คีย์ VAPID จะถูกสร้างอัตโนมัติครั้งแรก เก็บไว้ที่ `data/vapid.json`
+- โหมด local: คีย์ VAPID ถูกสร้างอัตโนมัติครั้งแรก เก็บไว้ที่ `data/vapid.json`
+- โหมด Vercel: ต้องตั้ง `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` ใน Environment Variables
 
 ### ข้อจำกัดที่ต้องรู้ก่อนใช้จริง
 
@@ -97,48 +153,55 @@ PUBLIC_URL=https://your-domain.com
 
 ---
 
-## Deploy
+## Deploy ทางเลือกอื่น
 
-แอปเป็น Node.js ตัวเดียว ไม่มีฐานข้อมูลแยก และไม่ต้อง build frontend
+1. **Vercel + Supabase** — ดูขั้นตอนด้านบน (แนะนำถ้าต้องมีลิงก์ถาวร)
+2. **เครื่องที่บูธ + Cloudflare Tunnel** — ถูกที่สุด ข้อมูลอยู่ในเครื่อง ควบคุมได้
+3. **VPS ขนาดเล็ก** — รัน `npm install --omit=dev` แล้ว `npm start` หลัง reverse proxy ที่มี HTTPS
+4. **PaaS ที่มี persistent disk** — ใช้โหมด local และ mount volume
 
-### ตัวเลือกที่เหมาะกับงบประมาณงานเดียว
-
-1. **เครื่องที่บูธ + Cloudflare Tunnel** — ถูกที่สุด ข้อมูลอยู่ในเครื่อง ควบคุมได้
-2. **VPS ขนาดเล็ก** — รัน `npm install --omit=dev` แล้ว `npm start` หลัง reverse proxy ที่มี HTTPS
-3. **แพลตฟอร์ม PaaS** — ต้องระวัง free tier ที่ sleep หลังไม่มีคนใช้ ซึ่งจะทำให้คิวไม่ตอบสนอง
-
-ข้อควรระวัง: ระบบนี้เก็บ state ในไฟล์ `data/state.json` จึงควรรัน **1 instance เท่านั้น**
-และควร mount volume ถ้าใช้ container/PaaS
+ข้อควรระวังของโหมด local: state อยู่ในไฟล์ `data/state.json` จึงควรรัน **1 instance เท่านั้น**
+และควร mount volume ถ้าใช้ container/PaaS — ถ้าใช้ Vercel ให้ใช้โหมด Supabase ด้านบน
 
 ---
 
 ## โครงสร้างไฟล์
 
 ```text
-server.js              Express API + SSE + Web Push + QR
-start.bat              เปิดแอปบน Windows แบบคลิกเดียว
+server.js                  Express API + SSE/polling + Web Push + QR
+api/index.js               Vercel serverless entry point
+lib/local-store.js         JSON-file store สำหรับ local/VPS
+lib/supabase-store.js      Supabase single-row store + compare-and-swap
+supabase/schema.sql        SQL สำหรับสร้างตาราง app_state
+vercel.json                Rewrites + function duration
+start.bat                  เปิดแอปบน Windows แบบคลิกเดียว
 public/
-  index.html           SPA shell
-  app.js               หน้าจอทั้งสองฝั่ง (vanilla JS)
-  styles.css           ระบบดีไซน์ทั้งหมด
-  sw.js                Service Worker สำหรับ push
-  manifest.webmanifest PWA manifest
-  icons/               ไอคอน + OG image
-test/flow.test.js      ทดสอบ API flow แบบ end-to-end
-tools/                 สคริปต์สร้างไอคอน/เดโม/ตรวจหน้าจอ
-data/                  ข้อมูล runtime (ไม่ควร commit)
+  index.html               SPA shell
+  app.js                   หน้าจอทั้งสองฝั่ง (vanilla JS)
+  styles.css               ระบบดีไซน์ทั้งหมด
+  sw.js                    Service Worker สำหรับ push
+  manifest.webmanifest     PWA manifest
+  icons/                   ไอคอน + OG image
+test/flow.test.js          ทดสอบ API flow แบบ end-to-end (local)
+test/serverless.test.js    ทดสอบ polling mode + Supabase CAS
+tools/                     สคริปต์สร้างไอคอน/เดโม/ตรวจหน้าจอ
+data/                      ข้อมูล runtime ของโหมด local (ไม่ควร commit)
 ```
 
 ### ข้อมูลที่เก็บ
 
-`data/state.json` เก็บชื่อห้อง, รายชื่อผู้จอง, ชั้นปี, สถานะคิว, เวลา, และ subscription สำหรับ push
+- **โหมด local:** `data/state.json` เก็บชื่อห้อง, รายชื่อผู้จอง, ชั้นปี, สถานะคิว, เวลา, และ subscription สำหรับ push
+- **โหมด Vercel:** เก็บใน Supabase table `app_state` (JSONB row เดียว, service role เท่านั้นที่เข้าถึงได้)
+
 ไม่มีการเก็บรหัสผ่าน ไม่มี analytics ไม่มี third-party tracking
 
-**สำรองข้อมูลก่อนเริ่มงาน:**
+**สำรองข้อมูลก่อนเริ่มงาน (โหมด local):**
 
 ```bash
 cp data/state.json data/state.backup.json
 ```
+
+**โหมด Supabase:** ใช้ Database → Backups ของ Supabase หรือ export table `app_state` ก่อนงาน
 
 ---
 
@@ -146,14 +209,16 @@ cp data/state.json data/state.backup.json
 
 | ตัวแปร | ค่าเริ่มต้น | ใช้ทำอะไร |
 |---|---|---|
-| `PORT` | `3000` | พอร์ตเซิร์ฟเวอร์ |
-| `DATA_DIR` | `./data` | ที่เก็บ state + VAPID keys |
+| `PORT` | `3000` | พอร์ตเซิร์ฟเวอร์ (โหมด local) |
+| `DATA_DIR` | `./data` | ที่เก็บ state + VAPID keys (โหมด local) |
 | `PUBLIC_URL` | ใช้ origin จาก request | บังคับ URL ที่ใช้สร้าง QR |
-| `VAPID_PUBLIC_KEY` | สร้างอัตโนมัติ | คีย์ push (ถ้าตั้งเองต้องตั้งคู่กับ private) |
-| `VAPID_PRIVATE_KEY` | สร้างอัตโนมัติ | คีย์ push |
+| `SUPABASE_URL` | — | Project URL (โหมด Vercel) |
+| `SUPABASE_SERVICE_ROLE_KEY` | — | service role key (โหมด Vercel, ห้ามเปิดเผย) |
+| `VAPID_PUBLIC_KEY` | สร้างอัตโนมัติในโหมด local | คีย์ push |
+| `VAPID_PRIVATE_KEY` | สร้างอัตโนมัติในโหมด local | คีย์ push |
 | `VAPID_SUBJECT` | `mailto:photobooth@example.com` | subject ของ VAPID |
 
-ตัวอย่าง:
+ตัวอย่างโหมด local:
 
 ```bash
 PORT=3000
@@ -161,7 +226,9 @@ PUBLIC_URL=https://your-domain.com
 VAPID_SUBJECT=mailto:you@example.com
 ```
 
-ถ้าเปลี่ยนหรือลบ `data/vapid.json` subscription เดิมจะใช้ไม่ได้ ต้องให้ผู้ใช้กดเปิดแจ้งเตือนใหม่
+ตัวอย่างโหมด Vercel อยู่ใน `.env.example` และหัวข้อ Deploy ด้านบน
+
+ถ้าเปลี่ยนหรือลบ VAPID keys/subscription เดิมจะใช้ไม่ได้ ต้องให้ผู้ใช้กดเปิดแจ้งเตือนใหม่
 
 ---
 
@@ -173,6 +240,8 @@ VAPID_SUBJECT=mailto:you@example.com
 - ผู้ใช้เห็นเฉพาะคิวของตัวเองผ่าน token ในลิงก์
 - ถ้าล้างข้อมูลเว็บของเบราว์เซอร์คนคุมคิว จะเข้าห้องเดิมไม่ได้ (สร้างห้องใหม่ได้ แต่คิวเดิมจะอยู่บนเซิร์ฟเวอร์)
 - อย่าแชร์หน้าจอหรือ URL ที่มี `?key=` ให้ผู้ร่วมงาน
+- โหมด Vercel: `SUPABASE_SERVICE_ROLE_KEY` อยู่เฉพาะ environment ของ Vercel function
+  และ table `app_state` ไม่มี policy สำหรับ anon — browser ไม่สามารถอ่านข้อมูลคิวทั้งหมดโดยตรง
 
 ---
 
@@ -194,6 +263,7 @@ npm test
 ```
 
 ทดสอบ API flow: เปิดห้อง → จอง 3 คิว → เรียกคิว → ผู้ใช้กด coming → คนคุมรับคิว → ถ่ายเสร็จและเรียกคิวถัดไป → ยกเลิก → ปิดรับคิว → QR → persistence หลังรีสตาร์ท
+พร้อมทดสอบ serverless polling mode และ Supabase compare-and-swap
 
 ตรวจหน้าจอด้วย Chrome (ต้องมี Chrome ในเครื่อง):
 
@@ -202,6 +272,12 @@ npm run check
 ```
 
 สคริปต์นี้จะจองคิวผ่านหน้าเว็บจริง ทดสอบ host flow และบันทึกภาพที่ `shots/`
+ถ้าต้องการตรวจโหมด Vercel/polling ให้รัน preview แล้วชี้ `BASE_URL`:
+
+```bash
+node tools/serverless-preview.js
+BASE_URL=http://localhost:3100 npm run check
+```
 
 ---
 

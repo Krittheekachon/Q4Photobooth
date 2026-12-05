@@ -2,6 +2,8 @@ node_modules/
 data/
 .env
 .npm-cache/
+.vercel/
+server.legacy.js
 .chrome-*/
 .puppeteer-profile/
 shots/

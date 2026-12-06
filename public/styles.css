@@ -3271,10 +3271,30 @@ body.poster-mode .footer {
   overflow-wrap: anywhere;
 }
 
+.poster-code {
+  position: relative;
+  z-index: 1;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+
+.poster-code strong {
+  display: block;
+  margin-top: 2px;
+  color: var(--gold);
+  font-family: var(--font-body);
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  line-height: 1.2;
+}
+
 .poster-qr-wrap {
   position: relative;
   z-index: 1;
-  margin-top: 18px;
+  margin-top: 14px;
   padding: 7mm;
   border: 1px solid var(--line-strong);
   background: var(--paper);
@@ -3484,6 +3504,114 @@ body.poster-mode .footer {
 
 body.modal-open {
   overflow: hidden;
+}
+
+.join-gate {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 560px;
+  margin: 9vh auto 0;
+  padding: 46px 42px 40px;
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  background:
+    radial-gradient(420px 240px at 100% 0%, rgba(232, 183, 186, 0.24), transparent 68%),
+    var(--paper);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+
+.join-gate h1 {
+  margin-top: 14px;
+  font-size: clamp(34px, 6vw, 48px);
+  line-height: 1.22;
+}
+
+.join-gate > p {
+  max-width: 38ch;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.join-code-form {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  max-width: 390px;
+  gap: 8px;
+  margin-top: 26px;
+}
+
+.join-code-form input {
+  width: 100%;
+  height: 58px;
+  padding: 0 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--paper);
+  font-family: var(--font-body);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  text-align: center;
+  text-transform: uppercase;
+  outline: none;
+  transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+
+.join-code-form input:focus {
+  border-color: var(--rose-deep);
+  box-shadow: 0 0 0 3px rgba(166, 95, 104, 0.1);
+}
+
+.join-code-form input::placeholder {
+  color: #b7a69d;
+  font-weight: 400;
+  letter-spacing: 0.18em;
+}
+
+.join-code-form .btn {
+  min-height: 58px;
+  padding-inline: 18px;
+}
+
+.join-gate .form-status {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+.join-gate__hint {
+  max-width: 40ch;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.join-gate__hint strong {
+  color: var(--ink-2);
+  letter-spacing: 0.16em;
+}
+
+@media (max-width: 560px) {
+  .join-gate {
+    margin-top: 4vh;
+    padding: 32px 22px 28px;
+    border-radius: 24px;
+  }
+
+  .join-code-form {
+    flex-direction: column;
+  }
+
+  .join-code-form .btn {
+    width: 100%;
+  }
 }
 
 .pin-gate {

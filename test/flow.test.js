@@ -54,7 +54,7 @@ test('photobooth queue flow: book, call, arrive, serve, next', async () => {
     assert.equal(created.response.status, 201);
     assert.match(created.data.room.code, /^[A-Z0-9]{5}$/);
     assert.ok(created.data.hostKey.length > 20);
-    assert.match(created.data.joinUrl, /\/r\/[A-Z0-9]{5}$/);
+    assert.match(created.data.joinUrl, /\/join$/);
 
     const code = created.data.room.code;
     const hostKey = created.data.hostKey;

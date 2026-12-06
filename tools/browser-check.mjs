@@ -188,6 +188,19 @@ try {
   if (swState !== 'activated') problems.push(`service-worker: ${swState}`);
   await swPage.close();
 
+  const gatePage = await browser.newPage();
+  gatePage.setDefaultTimeout(20000);
+  await gatePage.goto(`${demo.base}/join?preview=1`, { waitUntil: 'networkidle0' });
+  await gatePage.type('#room-code-input', demo.code);
+  await gatePage.click('#room-code-form button[type="submit"]');
+  await gatePage.waitForFunction(() => location.pathname.startsWith('/r/'), {
+    timeout: 20000
+  });
+  const gatePath = await gatePage.evaluate(() => location.pathname);
+  console.log('browser-join-gate', gatePath);
+  if (gatePath !== `/r/${demo.code}`) problems.push('browser-join-gate: wrong room path');
+  await gatePage.close();
+
   const createPage = await browser.newPage();
   createPage.setDefaultTimeout(20000);
   await createPage.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
@@ -214,6 +227,8 @@ try {
   if (createErrors.length) problems.push(`browser-create-room: ${createErrors.join(' | ')}`);
   await createPage.close();
 
+  await view('ui-join-gate-390', `${demo.base}/join?preview=1`, 390, 844);
+  await view('ui-join-gate-1440', `${demo.base}/join?preview=1`, 1440, 1000);
   await view('ui-join-1440', `${demo.joinUrl}?preview=1`, 1440, 1000);
   await view('ui-join-390', `${demo.joinUrl}?preview=1`, 390, 844);
   await view('ui-join-390-full', `${demo.joinUrl}?preview=1`, 390, 844, { fullPage: true });

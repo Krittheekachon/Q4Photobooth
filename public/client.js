@@ -530,6 +530,7 @@ function parseRoute() {
   let match;
 
   if (path === '/') return { name: 'home' };
+  if (path === '/join') return { name: 'join-gate' };
   if (path === '/host') return { name: 'host-home' };
   if ((match = path.match(/^\/host\/r\/([a-z0-9]{5})$/i))) {
     return { name: 'host-room', code: match[1].toUpperCase() };
@@ -570,6 +571,7 @@ function updateChrome(route) {
     home: 'Flashé — คิวถ่ายรูป Photobooth',
     'host-home': 'เปิดห้องคิว · Flashé Photobooth',
     'host-room': 'คุมคิว · Flashé Photobooth',
+    'join-gate': 'กรอกรหัสห้อง · Flashé Photobooth',
     join: 'จองคิว · Flashé Photobooth',
     ticket: 'คิวของฉัน · Flashé Photobooth',
     poster: 'โปสเตอร์ QR · Flashé Photobooth',
@@ -639,6 +641,9 @@ async function render() {
         break;
       case 'host-room':
         await renderHostRoom(route, seq);
+        break;
+      case 'join-gate':
+        renderJoinGate();
         break;
       case 'join':
         await renderJoin(route, seq);
@@ -1378,13 +1383,13 @@ function qrCardMarkup(data) {
   const insecure = !localOnly && data.joinUrl.startsWith('http://');
   return `
     <h2>QR รับคิว</h2>
-    <p>ให้ผู้ร่วมงานสแกนเพื่อจองคิวในห้องนี้</p>
+    <p>สแกน QR แล้วกรอกรหัสห้องนี้เพื่อจองคิว</p>
     <div class="qr-frame">
       <span class="qr-frame__corner qr-frame__corner--tl" aria-hidden="true"></span>
       <span class="qr-frame__corner qr-frame__corner--tr" aria-hidden="true"></span>
       <span class="qr-frame__corner qr-frame__corner--bl" aria-hidden="true"></span>
       <span class="qr-frame__corner qr-frame__corner--br" aria-hidden="true"></span>
-      <img src="/api/rooms/${esc(data.room.code)}/qr.png?size=420" alt="QR Code สำหรับจองคิวห้อง ${esc(data.room.name)}" />
+      <img src="/api/rooms/${esc(data.room.code)}/qr.png?size=420" alt="QR Code สำหรับเข้าสู่ระบบจองคิว" />
     </div>
     <div class="qr-card__code">
       <span>รหัสห้อง</span>
@@ -1674,7 +1679,7 @@ async function renderHostRoom(route, seq) {
     const id = button.dataset.id;
 
     if (action === 'copy-link') {
-      await copyText(hostData.joinUrl, 'คัดลอกลิงก์ห้องแล้ว');
+      await copyText(hostData.joinUrl, 'คัดลอกลิงก์เข้าร่วมแล้ว · ผู้ใช้ต้องกรอกรหัสห้อง');
       return;
     }
 
@@ -1956,6 +1961,77 @@ function joinRoomMarkup(data, savedTicket) {
         </div>
       </div>
     </div>`;
+}
+
+function renderJoinGate() {
+  appEl.innerHTML = `
+    <div class="shell">
+      <section class="join-gate">
+        <span class="eyebrow">JOIN THE QUEUE</span>
+        <h1>กรอกรหัสห้องคิว</h1>
+        <p>
+          สแกน QR จากโปสเตอร์ที่บูธ แล้วกรอกรหัส 5 ตัว
+          ที่พิมพ์อยู่ข้าง QR Code
+        </p>
+        <form id="room-code-form" class="join-code-form" novalidate>
+          <label class="sr-only" for="room-code-input">รหัสห้องคิว 5 ตัว</label>
+          <input
+            id="room-code-input"
+            name="code"
+            type="text"
+            maxlength="5"
+            inputmode="text"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="A7K2P"
+            aria-describedby="room-code-status"
+          />
+          <button class="btn btn--primary" type="submit">
+            เข้าห้องคิว ${icon('arrow')}
+          </button>
+        </form>
+        <p class="form-status" id="room-code-status" role="status"></p>
+        <p class="join-gate__hint">
+          รหัสห้องอยู่ในกรอบใต้ QR บนโปสเตอร์ — ตัวอย่าง <strong>8DLWL</strong>
+        </p>
+      </section>
+    </div>`;
+
+  const form = document.getElementById('room-code-form');
+  const input = document.getElementById('room-code-input');
+  const status = document.getElementById('room-code-status');
+
+  input.focus({ preventScroll: true });
+
+  on(input, 'input', () => {
+    input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+    status.textContent = '';
+    status.classList.remove('form-status--error');
+  });
+
+  on(form, 'submit', async (event) => {
+    event.preventDefault();
+    const code = input.value.trim().toUpperCase();
+    if (code.length !== 5) {
+      status.textContent = 'กรอกรหัสห้อง 5 ตัวอักษร';
+      status.classList.add('form-status--error');
+      input.focus();
+      return;
+    }
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      await api(`/api/rooms/${code}`);
+      navigate(`/r/${code}`);
+    } catch (error) {
+      status.textContent = error.status === 404 ? 'ไม่พบห้องคิวนี้ ตรวจรหัสอีกครั้ง' : error.message;
+      status.classList.add('form-status--error');
+      input.focus();
+    } finally {
+      submit.disabled = false;
+    }
+  });
 }
 
 async function renderJoin(route, seq) {
@@ -2709,23 +2785,28 @@ async function renderPoster(route, seq) {
             <strong>${esc(data.room.name)}</strong>
           </p>
 
+          <p class="poster-code">
+            รหัสห้อง
+            <strong>${esc(code)}</strong>
+          </p>
+
           <div class="poster-qr-wrap">
             <img
               src="/api/rooms/${esc(code)}/qr.png?size=900"
-              alt="QR Code สำหรับจองคิวห้อง ${esc(data.room.name)}"
+              alt="QR Code สำหรับเข้าสู่ระบบจองคิว"
               width="900"
               height="900"
             />
           </div>
           <p class="poster-scan">
-            สแกนเพื่อจองคิว
-            <small>SCAN TO JOIN THE QUEUE</small>
+            สแกน แล้วกรอกรหัสห้อง
+            <small>SCAN, THEN ENTER THE ROOM CODE</small>
           </p>
 
           <div class="poster-steps">
             <div class="poster-step"><strong>01</strong>สแกน QR</div>
-            <div class="poster-step"><strong>02</strong>กรอกชื่อ + ชั้นปี</div>
-            <div class="poster-step"><strong>03</strong>รอเรียกคิวที่บูธ</div>
+            <div class="poster-step"><strong>02</strong>กรอกรหัสห้อง</div>
+            <div class="poster-step"><strong>03</strong>กรอกชื่อ + ชั้นปี</div>
           </div>
 
           <p class="poster-foot"><strong>FLASHÉ</strong> · PHOTOBOOTH · วิทย์ศึกษา มข.</p>

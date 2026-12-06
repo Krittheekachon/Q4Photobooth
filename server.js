@@ -200,8 +200,10 @@ function createApp(options = {}) {
     return `${req.protocol}://${req.get('host')}`;
   }
 
-  function joinUrl(req, room) {
-    return `${requestOrigin(req)}/r/${room.code}`;
+  // The printed QR is intentionally generic, Kahoot-style: scanning opens the
+  // code entry screen; the room code is printed beside it on the poster.
+  function joinUrl(req) {
+    return `${requestOrigin(req)}/join`;
   }
 
   function ticketUrl(req, entry) {
@@ -305,7 +307,7 @@ function createApp(options = {}) {
         status: room.status,
         createdAt: room.createdAt
       },
-      joinUrl: `${origin}/r/${room.code}`,
+      joinUrl: `${origin}/join`,
       stats: {
         total: sorted.filter((entry) => entry.status !== 'cancelled').length,
         waiting: waiting.length,
@@ -599,7 +601,7 @@ function createApp(options = {}) {
       res.status(201).json({
         room: publicRoom(result.room).room,
         hostKey: result.hostKey,
-        joinUrl: joinUrl(req, result.room)
+        joinUrl: joinUrl(req)
       });
     })
   );
@@ -610,7 +612,7 @@ function createApp(options = {}) {
       const state = await store.read();
       const room = findRoom(state, req.params.code);
       if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
-      res.json({ ...publicRoom(room), joinUrl: joinUrl(req, room) });
+      res.json({ ...publicRoom(room), joinUrl: joinUrl(req) });
     })
   );
 
@@ -622,7 +624,7 @@ function createApp(options = {}) {
       if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
       const requested = Number.parseInt(req.query.size, 10);
       const size = Math.min(1200, Math.max(240, Number.isFinite(requested) ? requested : 640));
-      const buffer = await QRCode.toBuffer(joinUrl(req, room), {
+      const buffer = await QRCode.toBuffer(joinUrl(req), {
         type: 'png',
         width: size,
         margin: 2,

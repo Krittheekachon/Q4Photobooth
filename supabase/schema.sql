@@ -5,8 +5,14 @@ create table if not exists public.app_state (
   id integer primary key check (id = 1),
   data jsonb not null default '{"rooms":{}}'::jsonb,
   version bigint not null default 0,
+  lock_owner text,
+  lock_until timestamptz,
   updated_at timestamptz not null default now()
 );
+
+-- Existing projects: add the lease-lock columns without losing queue data.
+alter table public.app_state add column if not exists lock_owner text;
+alter table public.app_state add column if not exists lock_until timestamptz;
 
 insert into public.app_state (id, data, version)
 values (1, '{"rooms":{}}'::jsonb, 0)

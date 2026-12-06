@@ -94,9 +94,60 @@ test('serverless app uses polling mode and keeps the queue flow', async () => {
   }
 });
 
-test('supabase store retries a version conflict without losing a booking', async () => {
-  let row = { data: { rooms: {} }, version: 0 };
-  let conflictOnce = true;
+test('supabase store serializes 50 concurrent bookings without losing one', async () => {
+  let row = {
+    id: 1,
+    data: { rooms: {} },
+    version: 0,
+    lock_owner: null,
+    lock_until: null
+  };
+
+  function matches(filters) {
+    return filters.every(([kind, column, value]) => {
+      if (column === 'id') return Number(value) === 1;
+      if (column === 'lock_owner') return row.lock_owner === value;
+      if (column === 'lock_until' && kind === 'is') return row.lock_until === null;
+      if (column === 'lock_until' && kind === 'lt') {
+        return Boolean(row.lock_until) && new Date(row.lock_until) < new Date(value);
+      }
+      return false;
+    });
+  }
+
+  function updateBuilder(patch) {
+    const filters = [];
+    const builder = {
+      eq(column, value) {
+        filters.push(['eq', column, value]);
+        return builder;
+      },
+      is(column, value) {
+        filters.push(['is', column, value]);
+        return builder;
+      },
+      lt(column, value) {
+        filters.push(['lt', column, value]);
+        return builder;
+      },
+      select(columns) {
+        return Promise.resolve(applyUpdate(columns));
+      },
+      then(resolve, reject) {
+        return Promise.resolve(applyUpdate(null)).then(resolve, reject);
+      }
+    };
+
+    function applyUpdate(columns) {
+      if (!matches(filters)) return { data: [], error: null };
+      Object.assign(row, patch);
+      if (columns === 'version') return { data: [{ version: row.version }], error: null };
+      if (columns === 'id') return { data: [{ id: 1 }], error: null };
+      return { data: null, error: null };
+    }
+
+    return builder;
+  }
 
   const fake = {
     from() {
@@ -113,50 +164,27 @@ test('supabase store retries a version conflict without losing a booking', async
           };
         },
         insert(value) {
-          row = { data: value.data, version: value.version || 0 };
+          row = { ...row, data: value.data, version: value.version || 0 };
           return Promise.resolve({ error: null });
         },
         update(patch) {
-          let expected = null;
-          return {
-            eq(column, value) {
-              if (column === 'id') {
-                return {
-                  eq(nextColumn, nextValue) {
-                    expected = nextValue;
-                    return {
-                      async select() {
-                        if (conflictOnce) {
-                          conflictOnce = false;
-                          row = { ...row, version: row.version + 1 };
-                          return { data: [], error: null };
-                        }
-                        if (Number(expected) !== Number(row.version)) {
-                          return { data: [], error: null };
-                        }
-                        row = { ...row, data: patch.data, version: Number(patch.version) };
-                        return { data: [{ version: row.version }], error: null };
-                      }
-                    };
-                  }
-                };
-              }
-              return { select: async () => ({ data: [], error: null }) };
-            }
-          };
+          return updateBuilder(patch);
         }
       };
     }
   };
 
   const store = createSupabaseStore({ client: fake });
-  const { result } = await store.mutate((state) => {
-    state.rooms.TEST = { code: 'TEST', name: 'ทดสอบ' };
-    return 'saved';
-  });
+  await Promise.all(
+    Array.from({ length: 50 }, (_, index) =>
+      store.mutate((state) => {
+        state.rooms[`ROOM_${index}`] = { code: `R${index}`, name: `คิว ${index}` };
+      })
+    )
+  );
 
-  assert.equal(result, 'saved');
   const read = await store.read();
-  assert.equal(read.rooms.TEST.name, 'ทดสอบ');
-  assert.ok(row.version >= 1);
+  assert.equal(Object.keys(read.rooms).length, 50);
+  assert.equal(row.lock_owner, null);
+  assert.equal(row.lock_until, null);
 });

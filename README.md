@@ -23,6 +23,7 @@
 
 1. สมัคร/เข้า <https://supabase.com> แล้วสร้าง project ใหม่ (free tier พอสำหรับงานหนึ่งวัน)
 2. ไปที่ **SQL Editor** → วางเนื้อหาจาก [`supabase/schema.sql`](supabase/schema.sql) → Run
+   - ถ้าเคยรัน schema เวอร์ชันก่อนแล้ว ให้รันซ้ำเพื่อเพิ่มคอลัมน์ `lock_owner` / `lock_until` (ไม่ลบข้อมูลเดิม)
 3. ไปที่ **Project Settings → API** เก็บค่า:
    - `Project URL`
    - `service_role` key (อยู่ใต้ Project API keys — **ห้ามใส่ฝั่ง browser**)
@@ -62,6 +63,18 @@ npx web-push generate-vapid-keys
 - ตาราง `app_state` ไม่มี policy สำหรับ anon — browser อ่านตรงไม่ได้
 - ถ้าไม่ตั้ง `VAPID_*` ระบบจะปิดการแจ้งเตือนไว้ก่อน (ปุ่มแจ้งเตือนจะแสดงว่าไม่พร้อม) เพื่อไม่ให้ผู้ใช้เข้าใจผิด
 - ถ้าไม่ตั้ง `PUBLIC_URL` QR จะใช้โดเมนจาก request ซึ่งอาจเป็น preview URL
+
+---
+
+## Capacity
+
+- จำกัดคิวที่ยัง active ต่อห้องไว้ที่ **200 คิว** (`MAX_QUEUE` ใน `server.js`)
+- โหมด Vercel ใช้ **lease lock** ใน Supabase ทำให้การจองที่เกิดพร้อมกันถูกจัดคิวเป็นลำดับ
+  ไม่เขียนทับกัน และไม่ทำให้คิวหาย
+- ทดสอบจำลอง **50 concurrent bookings** ที่ชั้น store แล้ว ทั้ง 50 รายการถูกบันทึกครบ
+- Burst 50 คนอาจใช้เวลาหลายวินาทีกว่าคิวจะถูกบันทึกครบ เพราะเขียนทีละรายการ
+  แต่ไม่พังและไม่ตกหล่น; Vercel function ตั้ง max duration 30 วินาที
+- ถ้าต้องการเกิน 200 คิวต่อห้อง ให้เพิ่ม `MAX_QUEUE` และทดสอบ Supabase plan/rate limit ก่อนงาน
 
 ---
 

@@ -2355,6 +2355,12 @@ function renderJoinGate() {
     submit.disabled = true;
     try {
       await api(`/api/rooms/${code}`);
+      // Same browser, same room: reopen the ticket already saved on this device.
+      const saved = getTicketForRoom(code);
+      if (saved) {
+        navigate(`/t/${saved.id}?t=${encodeURIComponent(saved.token)}`);
+        return;
+      }
       navigate(`/r/${code}`);
     } catch (error) {
       status.textContent = error.status === 404 ? 'ไม่พบห้องคิวนี้ ตรวจรหัสอีกครั้ง' : error.message;

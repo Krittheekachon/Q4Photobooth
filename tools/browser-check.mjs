@@ -421,6 +421,33 @@ try {
   if (booked.scrollWidth > booked.innerWidth + 1) problems.push('browser-flow: horizontal overflow');
   await flow.screenshot({ path: path.join(shots, 'ui-booked-390.png'), fullPage: false });
   if (flowErrors.length) problems.push(`browser-flow: ${flowErrors.join(' | ')}`);
+
+  const savedGate = await browser.newPage();
+  savedGate.setDefaultTimeout(20000);
+  await savedGate.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+  await savedGate.goto(`${demo.base}/join?preview=1`, { waitUntil: 'networkidle0' });
+  await savedGate.evaluate(() => {
+    const intro = document.getElementById('join-intro-modal');
+    if (intro && !intro.hidden) {
+      intro.querySelector('[data-intro-close]')?.click();
+    }
+  });
+  await savedGate.type('#room-code-input', demo.code);
+  await savedGate.click('#room-code-form button[type="submit"]');
+  await savedGate.waitForFunction(() => location.pathname.startsWith('/t/'), {
+    timeout: 20000
+  });
+  await savedGate.waitForSelector('.ticket__person strong');
+  const savedPath = await savedGate.evaluate(() => ({
+    path: location.pathname,
+    name: document.querySelector('.ticket__person strong')?.textContent?.trim()
+  }));
+  console.log('browser-saved-ticket', JSON.stringify(savedPath));
+  if (savedPath.name !== 'ทดสอบระบบ') {
+    problems.push('browser-saved-ticket: saved ticket was not reopened');
+  }
+  await savedGate.close();
+
   await flow.close();
 } finally {
   await browser.close();

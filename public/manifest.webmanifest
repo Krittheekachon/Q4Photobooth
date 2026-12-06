@@ -3,7 +3,7 @@
   "short_name": "Flashé",
   "description": "ระบบจองคิว Photobooth งานรับปริญญา วิทยาศาสตร์ศึกษา มข.",
   "id": "/",
-  "start_url": "/",
+  "start_url": "/join",
   "scope": "/",
   "display": "standalone",
   "background_color": "#FBF6F1",

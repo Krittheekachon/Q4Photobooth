@@ -97,6 +97,18 @@ await api(`/api/host/rooms/${calledRoom.room.code}/call-next`, {
   body: {}
 });
 
+try {
+  const manifest = await fetch(`${demo.base}/manifest.webmanifest`).then((response) => response.json());
+  console.log('pwa-start-url', manifest.start_url);
+  if (manifest.start_url !== '/join') {
+    console.error('pwa-start-url is not /join');
+    process.exitCode = 1;
+  }
+} catch (error) {
+  console.error('pwa manifest check failed:', error.message);
+  process.exitCode = 1;
+}
+
 const browser = await puppeteer.launch({
   executablePath: chrome,
   headless: 'new',
@@ -144,9 +156,13 @@ async function view(label, url, width, height, options = {}) {
   await new Promise((resolve) => setTimeout(resolve, 900));
   if (options.dismissModal !== false) {
     await page.evaluate(() => {
-      const modal = document.getElementById('notify-modal');
-      if (modal && !modal.hidden) {
-        modal.querySelector('[data-action="notify-close"]')?.click();
+      const notify = document.getElementById('notify-modal');
+      if (notify && !notify.hidden) {
+        notify.querySelector('[data-action="notify-close"]')?.click();
+      }
+      const intro = document.getElementById('join-intro-modal');
+      if (intro && !intro.hidden) {
+        intro.querySelector('[data-intro-close]')?.click();
       }
     });
   }
@@ -191,6 +207,12 @@ try {
   const gatePage = await browser.newPage();
   gatePage.setDefaultTimeout(20000);
   await gatePage.goto(`${demo.base}/join?preview=1`, { waitUntil: 'networkidle0' });
+  await gatePage.evaluate(() => {
+    const intro = document.getElementById('join-intro-modal');
+    if (intro && !intro.hidden) {
+      intro.querySelector('[data-intro-close]')?.click();
+    }
+  });
   await gatePage.type('#room-code-input', demo.code);
   await gatePage.click('#room-code-form button[type="submit"]');
   await gatePage.waitForFunction(() => location.pathname.startsWith('/r/'), {
@@ -265,6 +287,9 @@ try {
 
   await view('ui-join-gate-390', `${demo.base}/join?preview=1`, 390, 844);
   await view('ui-join-gate-1440', `${demo.base}/join?preview=1`, 1440, 1000);
+  await view('ui-join-intro-modal-390', `${demo.base}/join?preview=1`, 390, 844, {
+    dismissModal: false
+  });
   await view('ui-join-1440', `${demo.joinUrl}?preview=1`, 1440, 1000);
   await view('ui-join-390', `${demo.joinUrl}?preview=1`, 390, 844);
   await view('ui-join-390-full', `${demo.joinUrl}?preview=1`, 390, 844, { fullPage: true });

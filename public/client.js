@@ -121,11 +121,15 @@ function icon(name, className = '') {
   return className ? markup.replace('<svg ', `<svg class="${className}" `) : markup;
 }
 
-function isIosBrowser() {
-  const appleMobile =
+function isIosDevice() {
+  return (
     /iphone|ipad|ipod/i.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  return appleMobile && !window.navigator.standalone;
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function isIosBrowser() {
+  return isIosDevice() && !window.navigator.standalone;
 }
 
 /* --------------------------------------------------------------------------
@@ -2169,6 +2173,9 @@ function joinRoomMarkup(data, savedTicket) {
 }
 
 function renderJoinGate() {
+  const pushSupported = canPush() && CONFIG.pushReady !== false;
+  const iosBrowserTab = isIosBrowser();
+  const iosDevice = isIosDevice();
   appEl.innerHTML = `
     <div class="shell">
       <section class="join-gate">
@@ -2201,13 +2208,132 @@ function renderJoinGate() {
           รหัสห้องอยู่ในกรอบใต้ QR บนโปสเตอร์ — ตัวอย่าง <strong>8DLWL</strong>
         </p>
       </section>
+
+      <div class="modal" id="join-intro-modal" hidden>
+        <div class="modal__backdrop" data-intro-close></div>
+        <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="join-intro-title">
+          <button class="modal__close" type="button" data-intro-close aria-label="ปิด">×</button>
+          <span class="modal__eyebrow">DON'T MISS YOUR TURN</span>
+          <h2 id="join-intro-title">เปิดแจ้งเตือนก่อนเริ่มจอง</h2>
+          <p>
+            เมื่อถึงคิว ระบบจะเด้งแจ้งเตือนแม้คุณปิดหน้าเว็บไว้
+            ตั้งค่าให้พร้อมตั้งแต่ตอนนี้
+          </p>
+          ${
+            iosBrowserTab
+              ? `<div class="modal__steps">
+                  <strong>บน iPhone / iPad ต้องทำแบบนี้</strong>
+                  <ol>
+                    <li>กดปุ่มแชร์ของ Safari</li>
+                    <li>เลือก “เพิ่มไปที่หน้าจอโฮม”</li>
+                    <li>เปิดเว็บจากไอคอนที่เพิ่งเพิ่ม</li>
+                    <li>กดเปิดแจ้งเตือนอีกครั้งในหน้าคิว</li>
+                  </ol>
+                </div>`
+              : `<div class="modal__steps">
+                  <strong>${iosDevice ? 'บน iPhone / iPad' : 'บน Android'}</strong>
+                  <ol>
+                    ${
+                      iosDevice
+                        ? `<li>กด “เปิดแจ้งเตือน” ด้านล่าง แล้วเลือกอนุญาต</li>
+                           <li>ถ้าไม่เห็นปุ่ม ให้ปิดแอปแล้วเปิดจากไอคอนหน้าจอโฮม</li>`
+                        : `<li>เปิดลิงก์นี้ด้วย Chrome ไม่ใช่ browser ใน LINE</li>
+                           <li>กด “เปิดแจ้งเตือน” ด้านล่าง แล้วเลือกอนุญาต</li>
+                           <li>หรือเพิ่มไปที่หน้าจอโฮมเพื่อเปิดใช้งานง่ายขึ้น</li>`
+                    }
+                  </ol>
+                </div>`
+          }
+          <div class="modal__actions">
+            ${
+              pushSupported
+                ? `<button class="btn btn--primary" type="button" id="join-intro-enable">
+                    ${icon('bell')} เปิดแจ้งเตือน
+                  </button>`
+                : ''
+            }
+            <button class="btn btn--secondary" type="button" data-intro-close>
+              ${pushSupported ? 'ไว้ก่อน' : 'เข้าใจแล้ว'}
+            </button>
+          </div>
+          <p class="modal__status" id="join-intro-status" role="status"></p>
+        </div>
+      </div>
     </div>`;
 
   const form = document.getElementById('room-code-form');
   const input = document.getElementById('room-code-input');
   const status = document.getElementById('room-code-status');
+  const introModal = document.getElementById('join-intro-modal');
+  const introEnable = document.getElementById('join-intro-enable');
+  const introStatus = document.getElementById('join-intro-status');
 
-  input.focus({ preventScroll: true });
+  const introSeen = () => {
+    try {
+      return sessionStorage.getItem('pb.notifyIntro') === '1';
+    } catch {
+      return false;
+    }
+  };
+  const markIntro = (wanted) => {
+    try {
+      sessionStorage.setItem('pb.notifyIntro', '1');
+      sessionStorage.setItem('pb.notifyWanted', wanted ? '1' : '0');
+    } catch {
+      /* no-op */
+    }
+  };
+
+  const closeIntro = (wanted = false) => {
+    if (!introModal || introModal.hidden) return;
+    introModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    markIntro(wanted);
+    input.focus({ preventScroll: true });
+  };
+
+  const openIntro = () => {
+    if (!introModal) return;
+    appEl.classList.remove('page-enter');
+    introModal.hidden = false;
+    document.body.classList.add('modal-open');
+    (introEnable || introModal.querySelector('[data-intro-close]'))?.focus();
+  };
+
+  if (!introSeen()) {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      markIntro(true);
+      input.focus({ preventScroll: true });
+    } else {
+      openIntro();
+    }
+  } else {
+    input.focus({ preventScroll: true });
+  }
+
+  on(introModal, 'click', (event) => {
+    if (event.target.closest('[data-intro-close]')) closeIntro(false);
+  });
+
+  on(document, 'keydown', (event) => {
+    if (event.key === 'Escape' && !introModal.hidden) closeIntro(false);
+  });
+
+  if (introEnable) {
+    on(introEnable, 'click', async () => {
+      introEnable.disabled = true;
+      introStatus.textContent = '';
+      try {
+        await requestPushPermission();
+        closeIntro(true);
+        showToast('เปิดแจ้งเตือนแล้ว · ระบบจะแจ้งเมื่อถึงคิว');
+      } catch (error) {
+        introStatus.textContent = error.message;
+      } finally {
+        introEnable.disabled = false;
+      }
+    });
+  }
 
   on(input, 'input', () => {
     input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
@@ -2307,6 +2433,15 @@ async function renderJoin(route, seq) {
   const notifyModalStatus = document.getElementById('notify-modal-status');
   const notifyEnable = document.getElementById('notify-enable');
   let notifyLastFocus = null;
+  let introSeen = false;
+  let introWanted = null;
+  try {
+    introSeen = sessionStorage.getItem('pb.notifyIntro') === '1';
+    introWanted = sessionStorage.getItem('pb.notifyWanted');
+  } catch {
+    /* no-op */
+  }
+  if (introSeen && introWanted === '0') notifyInput.checked = false;
 
   const promptKey = `pb.notifyPrompt.${code}`;
   const wasPrompted = () => {
@@ -2345,7 +2480,7 @@ async function renderJoin(route, seq) {
     (notifyEnable || notifyModal.querySelector('[data-action="notify-close"]'))?.focus();
   };
 
-  if (notifyModal && !wasPrompted()) {
+  if (notifyModal && !wasPrompted() && !introSeen) {
     if ('Notification' in window && Notification.permission === 'granted') {
       notifyInput.checked = true;
       markPrompted();

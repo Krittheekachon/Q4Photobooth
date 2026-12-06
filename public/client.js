@@ -978,45 +978,13 @@ function renderHostHome() {
                 />
                 <p class="field__error" id="room-name-error" hidden></p>
               </div>
-              <div class="field">
-                <label for="room-pin">PIN 4 หลัก สำหรับเข้าห้องคุมคิว</label>
-                <input
-                  id="room-pin"
-                  name="pin"
-                  type="text"
-                  inputmode="numeric"
-                  maxlength="4"
-                  autocomplete="new-password"
-                  placeholder="เช่น 2468"
-                  class="pin-input"
-                  aria-describedby="room-pin-error room-pin-hint"
-                  required
-                />
-                <p class="field__error" id="room-pin-error" hidden></p>
-                <p class="form-note" id="room-pin-hint" style="margin-top: 0">
-                  ใช้เปิดแผงคุมคิวจากเครื่องอื่นได้ อย่าบอก PIN ให้ผู้ร่วมงาน
-                </p>
-              </div>
-              <div class="field">
-                <label for="room-pin-confirm">ยืนยัน PIN</label>
-                <input
-                  id="room-pin-confirm"
-                  name="pinConfirm"
-                  type="text"
-                  inputmode="numeric"
-                  maxlength="4"
-                  autocomplete="new-password"
-                  placeholder="พิมพ์ PIN อีกครั้ง"
-                  class="pin-input"
-                  required
-                />
-              </div>
               <p class="form-status" id="create-status" role="status"></p>
               <button class="btn btn--primary btn--block" type="submit">
                 เปิดห้องคิว ${icon('arrow')}
               </button>
               <p class="form-note">
-                ต้องใช้ PIN นี้ทุกครั้งที่เปิดแผงคุมคิวในแท็บ/เครื่องใหม่
+                หลังกรอกชื่อห้อง ระบบจะให้ตั้ง PIN 4 หลัก
+                เพื่อใช้เข้าห้องคุมคิวจากเครื่องอื่น
               </p>
             </form>
           </div>
@@ -1065,6 +1033,44 @@ function renderHostHome() {
             </form>
           </div>
 
+          <div class="pin-setup" id="pin-setup-modal" hidden>
+            <div class="pin-setup__backdrop" data-pin-close></div>
+            <div class="pin-setup__sheet" role="dialog" aria-modal="true" aria-labelledby="pin-setup-title">
+              <button class="pin-setup__close" type="button" data-pin-close aria-label="ปิด">×</button>
+              <div class="pin-setup__lock">${icon('camera')}</div>
+              <span class="eyebrow">SECURE YOUR ROOM</span>
+              <h2 id="pin-setup-title">ตั้ง PIN สำหรับห้องคุมคิว</h2>
+              <p class="pin-setup__hint" id="pin-setup-hint">
+                ใช้ 4 หลักสำหรับเข้าห้องจากเครื่องอื่น<br />
+                ไม่ต้องบอก PIN นี้ให้ผู้ร่วมงาน
+              </p>
+              <div class="pin-dots" id="pin-dots" aria-hidden="true">
+                <span></span><span></span><span></span><span></span>
+              </div>
+              <p class="pin-setup__status" id="pin-setup-status" role="status"></p>
+              <div class="pin-keypad" aria-label="แป้นตัวเลข PIN">
+                <button type="button" data-pin="1">1</button>
+                <button type="button" data-pin="2">2</button>
+                <button type="button" data-pin="3">3</button>
+                <button type="button" data-pin="4">4</button>
+                <button type="button" data-pin="5">5</button>
+                <button type="button" data-pin="6">6</button>
+                <button type="button" data-pin="7">7</button>
+                <button type="button" data-pin="8">8</button>
+                <button type="button" data-pin="9">9</button>
+                <button type="button" class="pin-keypad__muted" data-pin-clear>ล้าง</button>
+                <button type="button" data-pin="0">0</button>
+                <button type="button" class="pin-keypad__muted" data-pin-back aria-label="ลบตัวเลข">⌫</button>
+              </div>
+              <button class="btn btn--primary btn--block" type="button" id="pin-setup-next" disabled>
+                ต่อไป
+              </button>
+              <button class="btn btn--ghost btn--block" type="button" id="pin-setup-cancel">
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+
           ${
             rooms.length
               ? `<div class="recent-rooms">
@@ -1091,15 +1097,21 @@ function renderHostHome() {
 
   const form = document.getElementById('create-room-form');
   const nameInput = document.getElementById('room-name');
-  const pinInput = document.getElementById('room-pin');
-  const pinConfirm = document.getElementById('room-pin-confirm');
   const errorEl = document.getElementById('room-name-error');
-  const pinError = document.getElementById('room-pin-error');
   const statusEl = document.getElementById('create-status');
+  const pinModal = document.getElementById('pin-setup-modal');
+  const pinTitle = document.getElementById('pin-setup-title');
+  const pinHint = document.getElementById('pin-setup-hint');
+  const pinDots = [...document.querySelectorAll('#pin-dots span')];
+  const pinStatus = document.getElementById('pin-setup-status');
+  const pinNext = document.getElementById('pin-setup-next');
+  const pinCancel = document.getElementById('pin-setup-cancel');
 
-  const normalizePin = (input) => {
-    input.value = input.value.replace(/\D/g, '').slice(0, 4);
-  };
+  let pendingName = '';
+  let firstPin = '';
+  let pinBuffer = '';
+  let pinStage = 'set';
+  let pinBusy = false;
 
   on(nameInput, 'input', () => {
     errorEl.hidden = true;
@@ -1107,62 +1119,153 @@ function renderHostHome() {
     statusEl.classList.remove('form-status--error');
   });
 
-  on(pinInput, 'input', () => {
-    normalizePin(pinInput);
-    pinError.hidden = true;
-  });
+  const renderPin = () => {
+    pinDots.forEach((dot, index) => dot.classList.toggle('is-filled', index < pinBuffer.length));
+    pinNext.disabled = pinBusy || pinBuffer.length !== 4;
+    pinNext.textContent = pinStage === 'set' ? 'ต่อไป' : 'เปิดห้องคิว';
+  };
 
-  on(pinConfirm, 'input', () => {
-    normalizePin(pinConfirm);
-    pinError.hidden = true;
-  });
+  const resetPin = () => {
+    pinBuffer = '';
+    pinStatus.textContent = '';
+    renderPin();
+  };
 
-  on(form, 'submit', async (event) => {
+  const closePinSetup = () => {
+    if (pinBusy) return;
+    pinModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    resetPin();
+    nameInput.focus({ preventScroll: true });
+  };
+
+  const openPinSetup = (name) => {
+    pendingName = name;
+    firstPin = '';
+    pinStage = 'set';
+    pinBusy = false;
+    pinTitle.textContent = 'ตั้ง PIN สำหรับห้องคุมคิว';
+    pinHint.innerHTML = 'ใช้ 4 หลักสำหรับเข้าห้องจากเครื่องอื่น<br />ไม่ต้องบอก PIN นี้ให้ผู้ร่วมงาน';
+    resetPin();
+    appEl.classList.remove('page-enter');
+    pinModal.hidden = false;
+    document.body.classList.add('modal-open');
+    pinModal.querySelector('[data-pin="1"]')?.focus();
+  };
+
+  const addDigit = (digit) => {
+    if (pinBuffer.length >= 4) return;
+    pinBuffer += digit;
+    pinStatus.textContent = '';
+    renderPin();
+  };
+
+  const submitPin = async () => {
+    if (pinBusy || pinBuffer.length !== 4) return;
+
+    if (pinStage === 'set') {
+      firstPin = pinBuffer;
+      pinStage = 'confirm';
+      pinTitle.textContent = 'ยืนยัน PIN อีกครั้ง';
+      pinHint.textContent = 'กรอก PIN เดิมอีกครั้งเพื่อยืนยัน';
+      resetPin();
+      pinModal.querySelector('[data-pin="1"]')?.focus();
+      return;
+    }
+
+    if (pinBuffer !== firstPin) {
+      pinStatus.textContent = 'PIN ไม่ตรงกัน ลองอีกครั้ง';
+      pinStage = 'set';
+      firstPin = '';
+      pinTitle.textContent = 'ตั้ง PIN สำหรับห้องคุมคิว';
+      pinHint.innerHTML = 'ใช้ 4 หลักสำหรับเข้าห้องจากเครื่องอื่น<br />ไม่ต้องบอก PIN นี้ให้ผู้ร่วมงาน';
+      resetPin();
+      return;
+    }
+
+    pinBusy = true;
+    pinStatus.textContent = '';
+    renderPin();
+    try {
+      const result = await api('/api/rooms', {
+        method: 'POST',
+        body: { name: pendingName, pin: firstPin }
+      });
+      saveHostRoom(result.room, result.hostKey);
+      sessionStorage.setItem(`pb.hostUnlocked.${result.room.code}`, '1');
+      pinBusy = false;
+      pinModal.hidden = true;
+      document.body.classList.remove('modal-open');
+      showToast(`เปิดห้อง “${result.room.name}” แล้ว · จำ PIN ${firstPin} ไว้ด้วย`);
+      navigate(`/host/r/${result.room.code}`);
+    } catch (error) {
+      pinStatus.textContent = error.message || 'เปิดห้องไม่สำเร็จ';
+      pinBusy = false;
+      renderPin();
+    }
+  };
+
+  on(form, 'submit', (event) => {
     event.preventDefault();
     const name = nameInput.value.trim();
-    const pin = pinInput.value.trim();
-    const confirm = pinConfirm.value.trim();
-    let valid = true;
-
     if (!name) {
       errorEl.textContent = 'ใส่ชื่อห้องคิวก่อนเปิดห้อง';
       errorEl.hidden = false;
       nameInput.setAttribute('aria-invalid', 'true');
-      valid = false;
-    } else {
-      nameInput.removeAttribute('aria-invalid');
-    }
-
-    if (!/^\d{4}$/.test(pin)) {
-      pinError.textContent = 'PIN ต้องเป็นตัวเลข 4 หลัก';
-      pinError.hidden = false;
-      pinInput.setAttribute('aria-invalid', 'true');
-      valid = false;
-    } else if (pin !== confirm) {
-      pinError.textContent = 'PIN ทั้งสองช่องไม่ตรงกัน';
-      pinError.hidden = false;
-      pinConfirm.setAttribute('aria-invalid', 'true');
-      valid = false;
-    } else {
-      pinInput.removeAttribute('aria-invalid');
-      pinConfirm.removeAttribute('aria-invalid');
-    }
-
-    if (!valid) {
-      (!name ? nameInput : !/^\d{4}$/.test(pin) ? pinInput : pinConfirm).focus();
+      nameInput.focus();
       return;
     }
-
-    const submit = form.querySelector('button[type="submit"]');
-    const result = await withBusy(submit, () =>
-      api('/api/rooms', { method: 'POST', body: { name, pin } })
-    );
-    if (!result) return;
-    saveHostRoom(result.room, result.hostKey);
-    sessionStorage.setItem(`pb.hostUnlocked.${result.room.code}`, '1');
-    showToast(`เปิดห้อง “${result.room.name}” แล้ว · จำ PIN ${pin} ไว้ด้วย`);
-    navigate(`/host/r/${result.room.code}`);
+    nameInput.removeAttribute('aria-invalid');
+    statusEl.textContent = '';
+    openPinSetup(name);
   });
+
+  on(pinModal, 'click', (event) => {
+    const target = event.target.closest('button');
+    if (!target) {
+      if (event.target.closest('[data-pin-close]')) closePinSetup();
+      return;
+    }
+    if (target.dataset.pin !== undefined) addDigit(target.dataset.pin);
+    else if (target.hasAttribute('data-pin-clear')) {
+      pinBuffer = '';
+      pinStatus.textContent = '';
+      renderPin();
+    } else if (target.hasAttribute('data-pin-back')) {
+      pinBuffer = pinBuffer.slice(0, -1);
+      pinStatus.textContent = '';
+      renderPin();
+    } else if (target.closest('[data-pin-close]')) {
+      closePinSetup();
+    }
+  });
+
+  on(pinNext, 'click', submitPin);
+  on(pinCancel, 'click', closePinSetup);
+
+  on(document, 'keydown', (event) => {
+    if (pinModal.hidden) return;
+    if (/^\d$/.test(event.key)) {
+      event.preventDefault();
+      addDigit(event.key);
+    } else if (event.key === 'Backspace') {
+      event.preventDefault();
+      pinBuffer = pinBuffer.slice(0, -1);
+      renderPin();
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      submitPin();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closePinSetup();
+    }
+  });
+
+  renderPin();
+
+  const normalizePin = (input) => {
+    input.value = input.value.replace(/\D/g, '').slice(0, 4);
+  };
 
   const recoverForm = document.getElementById('recover-form');
   const recoverCode = document.getElementById('recover-code');

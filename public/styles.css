@@ -3626,6 +3626,179 @@ body.modal-open {
   }
 }
 
+.pin-setup[hidden] {
+  display: none;
+}
+
+.pin-setup {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.pin-setup__backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(38, 29, 26, 0.5);
+  backdrop-filter: blur(7px);
+}
+
+.pin-setup__sheet {
+  position: relative;
+  z-index: 1;
+  width: min(390px, 100%);
+  max-height: calc(100svh - 40px);
+  overflow-y: auto;
+  padding: 30px 28px 24px;
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  background: var(--paper);
+  box-shadow: 0 36px 100px -28px rgba(38, 29, 26, 0.7);
+  text-align: center;
+  animation: modal-in 240ms var(--ease-enter) both;
+}
+
+.pin-setup__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+  font-size: 25px;
+  line-height: 1;
+}
+
+.pin-setup__close:hover {
+  color: var(--ink);
+  background: var(--paper-2);
+}
+
+.pin-setup__lock {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 15px;
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  color: var(--gold);
+}
+
+.pin-setup__lock svg {
+  width: 24px;
+  height: 24px;
+}
+
+.pin-setup__sheet h2 {
+  margin-top: 9px;
+  font-size: 28px;
+  line-height: 1.25;
+}
+
+.pin-setup__hint {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.pin-dots {
+  display: flex;
+  justify-content: center;
+  gap: 13px;
+  margin: 24px 0 8px;
+}
+
+.pin-dots span {
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--paper);
+  transition: background 120ms var(--ease), border-color 120ms var(--ease), transform 120ms var(--ease);
+}
+
+.pin-dots span.is-filled {
+  border-color: var(--ink);
+  background: var(--ink);
+  transform: scale(0.9);
+}
+
+.pin-setup__status {
+  min-height: 19px;
+  margin-bottom: 5px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.pin-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.pin-keypad button {
+  display: grid;
+  place-items: center;
+  min-height: 56px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  color: var(--ink);
+  background: var(--paper-2);
+  font-family: var(--font-display);
+  font-size: 25px;
+  line-height: 1;
+  touch-action: manipulation;
+  transition: background 120ms var(--ease), transform 100ms var(--ease);
+}
+
+.pin-keypad button:hover {
+  background: #f2e6dc;
+}
+
+.pin-keypad button:active {
+  transform: scale(0.96);
+}
+
+.pin-keypad button.pin-keypad__muted {
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 13px;
+}
+
+.pin-setup__sheet > .btn {
+  margin-top: 10px;
+}
+
+@media (max-width: 560px) {
+  .pin-setup {
+    align-items: end;
+    padding: 0;
+  }
+
+  .pin-setup__sheet {
+    width: 100%;
+    max-height: 100svh;
+    padding: 26px 20px calc(20px + env(safe-area-inset-bottom));
+    border-radius: 28px 28px 0 0;
+    border-bottom: 0;
+  }
+
+  .pin-keypad button {
+    min-height: 52px;
+  }
+}
+
 .pin-gate {
   display: flex;
   flex-direction: column;

@@ -211,9 +211,21 @@ try {
   });
   await createPage.goto(`${demo.base}/host`, { waitUntil: 'networkidle0' });
   await createPage.type('#room-name', 'ห้องสร้างจากหน้าเว็บ');
-  await createPage.type('#room-pin', '8642');
-  await createPage.type('#room-pin-confirm', '8642');
   await createPage.click('#create-room-form button[type="submit"]');
+  await createPage.waitForSelector('#pin-setup-modal:not([hidden])');
+  await createPage.screenshot({ path: path.join(shots, 'ui-host-pin-setup-1280.png') });
+  await createPage.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  await createPage.screenshot({ path: path.join(shots, 'ui-host-pin-setup-390.png') });
+  await createPage.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+  for (const digit of ['8', '6', '4', '2']) {
+    await createPage.click(`[data-pin="${digit}"]`);
+  }
+  await createPage.click('#pin-setup-next');
+  for (const digit of ['8', '6', '4', '2']) {
+    await createPage.click(`[data-pin="${digit}"]`);
+  }
+  await createPage.click('#pin-setup-next');
   await createPage.waitForFunction(() => location.pathname.startsWith('/host/r/'), {
     timeout: 20000
   });

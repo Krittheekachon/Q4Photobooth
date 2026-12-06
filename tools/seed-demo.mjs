@@ -19,7 +19,7 @@ async function api(path, options = {}) {
 
 const room = await api('/api/rooms', {
   method: 'POST',
-  body: { name: 'บูธรับปริญญา วิทย์ศึกษา' }
+  body: { name: 'บูธรับปริญญา วิทย์ศึกษา', pin: '2468' }
 });
 
 const people = [

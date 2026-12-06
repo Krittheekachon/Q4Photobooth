@@ -49,7 +49,7 @@ test('photobooth queue flow: book, call, arrive, serve, next', async () => {
 
     const created = await call(base, '/api/rooms', {
       method: 'POST',
-      body: { name: 'บูธรับปริญญา วิทย์ศึกษา' }
+      body: { name: 'บูธรับปริญญา วิทย์ศึกษา', pin: '2468' }
     });
     assert.equal(created.response.status, 201);
     assert.match(created.data.room.code, /^[A-Z0-9]{5}$/);
@@ -58,6 +58,19 @@ test('photobooth queue flow: book, call, arrive, serve, next', async () => {
 
     const code = created.data.room.code;
     const hostKey = created.data.hostKey;
+
+    const wrongPin = await call(base, `/api/host/rooms/${code}/unlock`, {
+      method: 'POST',
+      body: { pin: '0000' }
+    });
+    assert.equal(wrongPin.response.status, 401);
+
+    const unlocked = await call(base, `/api/host/rooms/${code}/unlock`, {
+      method: 'POST',
+      body: { pin: '2468' }
+    });
+    assert.equal(unlocked.response.status, 200);
+    assert.equal(unlocked.data.hostKey, hostKey);
 
     const first = await call(base, `/api/rooms/${code}/entries`, {
       method: 'POST',

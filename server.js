@@ -70,6 +70,18 @@ function safeEqual(a, b) {
   return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
+function hashPin(pin) {
+  const salt = randomToken(16);
+  const hash = crypto.scryptSync(String(pin), salt, 32).toString('hex');
+  return { pinSalt: salt, pinHash: hash };
+}
+
+function verifyPin(pin, room) {
+  if (!room?.pinHash || !room?.pinSalt) return false;
+  const hash = crypto.scryptSync(String(pin), room.pinSalt, 32).toString('hex');
+  return safeEqual(hash, room.pinHash);
+}
+
 function httpError(status, message) {
   const error = new Error(message);
   error.status = status;
@@ -269,7 +281,8 @@ function createApp(options = {}) {
       room: {
         code: room.code,
         name: room.name,
-        status: room.status
+        status: room.status,
+        hasPin: Boolean(room.pinHash)
       },
       stats: {
         waiting: room.entries.filter((entry) => entry.status === 'waiting').length,
@@ -329,6 +342,7 @@ function createApp(options = {}) {
 
   // --- SSE (local mode) ----------------------------------------------------
 
+  const unlockAttempts = new Map();
   const sseRooms = new Map();
   const sseEntries = new Map();
 
@@ -555,8 +569,11 @@ function createApp(options = {}) {
     '/api/rooms',
     ah(async (req, res) => {
       const name = cleanText(req.body?.name, 60);
+      const pin = String(req.body?.pin || '').trim();
       if (name.length < 1) throw httpError(400, 'กรุณาใส่ชื่อห้องคิว');
+      if (!/^\d{4}$/.test(pin)) throw httpError(400, 'PIN ต้องเป็นตัวเลข 4 หลัก');
 
+      const pinData = hashPin(pin);
       const { result } = await store.mutate((state) => {
         let code;
         do {
@@ -569,6 +586,7 @@ function createApp(options = {}) {
           code,
           name,
           hostKey: randomToken(24),
+          ...pinData,
           status: 'open',
           createdAt: nowIso(),
           seq: 0,
@@ -799,6 +817,34 @@ function createApp(options = {}) {
       subscribeEntry(found.entry.id, client);
       sendEvent(res, 'state', viewEntry(found.room, found.entry));
       req.on('close', () => unsubscribeEntry(found.entry.id, client));
+    })
+  );
+
+  app.post(
+    '/api/host/rooms/:code/unlock',
+    ah(async (req, res) => {
+      const code = String(req.params.code || '').toUpperCase();
+      const bucketKey = `unlock:${req.ip}:${code}`;
+      const now = Date.now();
+      const attempts = (unlockAttempts.get(bucketKey) || []).filter(
+        (time) => now - time < 60000
+      );
+      if (attempts.length >= 6) {
+        throw httpError(429, 'ลอง PIN ผิดหลายครั้ง กรุณารอสักครู่');
+      }
+      attempts.push(now);
+      unlockAttempts.set(bucketKey, attempts);
+
+      const state = await store.read();
+      const room = findRoom(state, code);
+      if (!room) throw httpError(404, 'ไม่พบห้องคิวนี้');
+      if (!room.pinHash) throw httpError(409, 'ห้องนี้ยังไม่ได้ตั้ง PIN');
+      const pin = String(req.body?.pin || '').trim();
+      if (!/^\d{4}$/.test(pin) || !verifyPin(pin, room)) {
+        throw httpError(401, 'PIN ไม่ถูกต้อง');
+      }
+      unlockAttempts.delete(bucketKey);
+      res.json({ hostKey: room.hostKey, room: publicRoom(room).room });
     })
   );
 

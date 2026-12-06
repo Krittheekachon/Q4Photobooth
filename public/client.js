@@ -973,13 +973,45 @@ function renderHostHome() {
                 />
                 <p class="field__error" id="room-name-error" hidden></p>
               </div>
+              <div class="field">
+                <label for="room-pin">PIN 4 หลัก สำหรับเข้าห้องคุมคิว</label>
+                <input
+                  id="room-pin"
+                  name="pin"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="4"
+                  autocomplete="new-password"
+                  placeholder="เช่น 2468"
+                  class="pin-input"
+                  aria-describedby="room-pin-error room-pin-hint"
+                  required
+                />
+                <p class="field__error" id="room-pin-error" hidden></p>
+                <p class="form-note" id="room-pin-hint" style="margin-top: 0">
+                  ใช้เปิดแผงคุมคิวจากเครื่องอื่นได้ อย่าบอก PIN ให้ผู้ร่วมงาน
+                </p>
+              </div>
+              <div class="field">
+                <label for="room-pin-confirm">ยืนยัน PIN</label>
+                <input
+                  id="room-pin-confirm"
+                  name="pinConfirm"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="4"
+                  autocomplete="new-password"
+                  placeholder="พิมพ์ PIN อีกครั้ง"
+                  class="pin-input"
+                  required
+                />
+              </div>
               <p class="form-status" id="create-status" role="status"></p>
               <button class="btn btn--primary btn--block" type="submit">
                 เปิดห้องคิว ${icon('arrow')}
               </button>
               <p class="form-note">
-                ห้องจะผูกกับเบราว์เซอร์นี้โดยอัตโนมัติ —
-                ไม่ต้องจำรหัสผ่าน แต่ควรใช้เครื่องเดิมตลอดงาน
+                ต้องใช้ PIN นี้ทุกครั้งที่เปิดแผงคุมคิวในแท็บ/เครื่องใหม่
               </p>
             </form>
           </div>
@@ -1010,8 +1042,15 @@ function renderHostHome() {
 
   const form = document.getElementById('create-room-form');
   const nameInput = document.getElementById('room-name');
+  const pinInput = document.getElementById('room-pin');
+  const pinConfirm = document.getElementById('room-pin-confirm');
   const errorEl = document.getElementById('room-name-error');
+  const pinError = document.getElementById('room-pin-error');
   const statusEl = document.getElementById('create-status');
+
+  const normalizePin = (input) => {
+    input.value = input.value.replace(/\D/g, '').slice(0, 4);
+  };
 
   on(nameInput, 'input', () => {
     errorEl.hidden = true;
@@ -1019,24 +1058,60 @@ function renderHostHome() {
     statusEl.classList.remove('form-status--error');
   });
 
+  on(pinInput, 'input', () => {
+    normalizePin(pinInput);
+    pinError.hidden = true;
+  });
+
+  on(pinConfirm, 'input', () => {
+    normalizePin(pinConfirm);
+    pinError.hidden = true;
+  });
+
   on(form, 'submit', async (event) => {
     event.preventDefault();
     const name = nameInput.value.trim();
+    const pin = pinInput.value.trim();
+    const confirm = pinConfirm.value.trim();
+    let valid = true;
+
     if (!name) {
       errorEl.textContent = 'ใส่ชื่อห้องคิวก่อนเปิดห้อง';
       errorEl.hidden = false;
       nameInput.setAttribute('aria-invalid', 'true');
-      nameInput.focus();
+      valid = false;
+    } else {
+      nameInput.removeAttribute('aria-invalid');
+    }
+
+    if (!/^\d{4}$/.test(pin)) {
+      pinError.textContent = 'PIN ต้องเป็นตัวเลข 4 หลัก';
+      pinError.hidden = false;
+      pinInput.setAttribute('aria-invalid', 'true');
+      valid = false;
+    } else if (pin !== confirm) {
+      pinError.textContent = 'PIN ทั้งสองช่องไม่ตรงกัน';
+      pinError.hidden = false;
+      pinConfirm.setAttribute('aria-invalid', 'true');
+      valid = false;
+    } else {
+      pinInput.removeAttribute('aria-invalid');
+      pinConfirm.removeAttribute('aria-invalid');
+    }
+
+    if (!valid) {
+      (!name ? nameInput : !/^\d{4}$/.test(pin) ? pinInput : pinConfirm).focus();
       return;
     }
-    nameInput.removeAttribute('aria-invalid');
+
     const submit = form.querySelector('button[type="submit"]');
     const result = await withBusy(submit, () =>
-      api('/api/rooms', { method: 'POST', body: { name } })
+      api('/api/rooms', { method: 'POST', body: { name, pin } })
     );
     if (!result) return;
     saveHostRoom(result.room, result.hostKey);
-    showToast(`เปิดห้อง “${result.room.name}” แล้ว`);
+    sessionStorage.setItem(`pb.hostUnlocked.${result.room.code}`, '1');
+    showToast(`เปิดห้อง “${result.room.name}” แล้ว · จำ PIN ${pin} ไว้ด้วย`);
     navigate(`/host/r/${result.room.code}`);
   });
 }
@@ -1382,10 +1457,113 @@ function paintHost(data, previous = null) {
   }
 }
 
+function hostUnlocked(code) {
+  try {
+    return sessionStorage.getItem(`pb.hostUnlocked.${code}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markHostUnlocked(code) {
+  try {
+    sessionStorage.setItem(`pb.hostUnlocked.${code}`, '1');
+  } catch {
+    /* The current tab still works; a new tab will ask for the PIN again. */
+  }
+}
+
+function renderHostPinGate(code, room) {
+  appEl.innerHTML = `
+    <div class="shell shell--narrow">
+      <section class="pin-gate">
+        <div class="pin-gate__mark">${icon('camera')}</div>
+        <span class="eyebrow">QUEUE CONSOLE</span>
+        <h1>${esc(room.name)}</h1>
+        <p>ห้องนี้ต้องใช้ PIN 4 หลักเพื่อเข้าหน้าคุมคิว</p>
+        <form id="pin-form" class="pin-form" novalidate>
+          <div class="field">
+            <label for="host-pin">PIN 4 หลัก</label>
+            <input
+              id="host-pin"
+              name="pin"
+              type="password"
+              inputmode="numeric"
+              maxlength="4"
+              autocomplete="current-password"
+              class="pin-input"
+              placeholder="••••"
+              required
+            />
+            <p class="field__error" id="pin-error" hidden></p>
+          </div>
+          <p class="form-status" id="pin-status" role="status"></p>
+          <button class="btn btn--primary btn--block" type="submit">
+            เข้าหน้าคุมคิว ${icon('arrow')}
+          </button>
+        </form>
+        <div class="pin-gate__foot">
+          <span>รหัสห้อง ${esc(code)}</span>
+          <a class="link" href="/host" data-link>กลับหน้าคุมคิว</a>
+        </div>
+      </section>
+    </div>`;
+
+  const form = document.getElementById('pin-form');
+  const input = document.getElementById('host-pin');
+  const errorEl = document.getElementById('pin-error');
+  const statusEl = document.getElementById('pin-status');
+
+  input.focus({ preventScroll: true });
+
+  on(input, 'input', () => {
+    input.value = input.value.replace(/\D/g, '').slice(0, 4);
+    errorEl.hidden = true;
+    statusEl.textContent = '';
+  });
+
+  on(form, 'submit', async (event) => {
+    event.preventDefault();
+    const pin = input.value.trim();
+    if (!/^\d{4}$/.test(pin)) {
+      errorEl.textContent = 'PIN ต้องเป็นตัวเลข 4 หลัก';
+      errorEl.hidden = false;
+      input.focus();
+      return;
+    }
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      const result = await api(`/api/host/rooms/${code}/unlock`, {
+        method: 'POST',
+        body: { pin }
+      });
+      saveHostKey(code, result.hostKey);
+      markHostUnlocked(code);
+      showToast('เข้าห้องคุมคิวแล้ว');
+      navigate(`/host/r/${code}`, { replace: true });
+    } catch (error) {
+      errorEl.textContent = error.message || 'PIN ไม่ถูกต้อง';
+      errorEl.hidden = false;
+      input.focus();
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
 async function renderHostRoom(route, seq) {
   const code = route.code;
   const queryKey = new URLSearchParams(location.search).get('key');
   const hostKey = queryKey || getHostKey(code);
+
+  const publicData = await api(`/api/rooms/${code}`);
+  if (seq !== routeSeq) return;
+
+  if (publicData.room.hasPin && !hostUnlocked(code) && !PREVIEW) {
+    renderHostPinGate(code, publicData.room);
+    return;
+  }
 
   if (!hostKey) {
     appEl.innerHTML = `
@@ -1732,6 +1910,51 @@ function joinRoomMarkup(data, savedTicket) {
           </div>
         </aside>
       </div>
+
+      <div class="modal" id="notify-modal" hidden>
+        <div class="modal__backdrop" data-action="notify-close"></div>
+        <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="notify-modal-title">
+          <button class="modal__close" type="button" data-action="notify-close" aria-label="ปิด">×</button>
+          <span class="modal__eyebrow">DON'T MISS YOUR TURN</span>
+          <h2 id="notify-modal-title">อย่าพลาดคิวของคุณ</h2>
+          <p>
+            เปิดแจ้งเตือนไว้ เพื่อให้ระบบเด้งบอกเมื่อใกล้ถึงคิว
+            แม้คุณจะปิดหน้าเว็บหรือสลับไปแอปอื่น
+          </p>
+          ${
+            iosHint
+              ? `<div class="modal__steps">
+                  <strong>วิธีเปิดบน iPhone / iPad</strong>
+                  <ol>
+                    <li>กดปุ่มแชร์ของ Safari</li>
+                    <li>เลือก “เพิ่มไปที่หน้าจอโฮม”</li>
+                    <li>เปิดเว็บจากไอคอนที่เพิ่มไว้ แล้วกดเปิดแจ้งเตือน</li>
+                  </ol>
+                </div>`
+              : `<div class="modal__steps">
+                  <strong>วิธีเปิดบน Android</strong>
+                  <ol>
+                    <li>เปิดลิงก์นี้ด้วย Chrome</li>
+                    <li>กดปุ่มด้านล่าง แล้วเลือก “อนุญาต”</li>
+                    <li>ถ้าเคยกดบล็อก ไปที่ตั้งค่าเว็บ → Notifications → Allow</li>
+                  </ol>
+                </div>`
+          }
+          <div class="modal__actions">
+            ${
+              pushSupported
+                ? `<button class="btn btn--primary" type="button" id="notify-enable">
+                    ${icon('bell')} เปิดแจ้งเตือน
+                  </button>`
+                : ''
+            }
+            <button class="btn btn--secondary" type="button" data-action="notify-close">
+              ${pushSupported ? 'ไว้ก่อน' : 'เข้าใจแล้ว'}
+            </button>
+          </div>
+          <p class="modal__status" id="notify-modal-status" role="status"></p>
+        </div>
+      </div>
     </div>`;
 }
 
@@ -1796,6 +2019,86 @@ async function renderJoin(route, seq) {
   on(document.getElementById('year-grid'), 'change', () => {
     yearError.hidden = true;
   });
+
+  // First-visit notification explainer. It is intentionally dismissible and
+  // never blocks booking; the actual browser permission is requested on tap.
+  const notifyModal = document.getElementById('notify-modal');
+  const notifyModalStatus = document.getElementById('notify-modal-status');
+  const notifyEnable = document.getElementById('notify-enable');
+  let notifyLastFocus = null;
+
+  const promptKey = `pb.notifyPrompt.${code}`;
+  const wasPrompted = () => {
+    try {
+      return sessionStorage.getItem(promptKey) === '1';
+    } catch {
+      return false;
+    }
+  };
+  const markPrompted = () => {
+    try {
+      sessionStorage.setItem(promptKey, '1');
+    } catch {
+      /* no-op */
+    }
+  };
+
+  const closeNotifyModal = () => {
+    if (!notifyModal || notifyModal.hidden) return;
+    notifyModal.hidden = true;
+    document.body.classList.remove('modal-open');
+    markPrompted();
+    if (!('Notification' in window) || Notification.permission !== 'granted') {
+      notifyInput.checked = false;
+    }
+    notifyLastFocus?.focus?.({ preventScroll: true });
+  };
+
+  const openNotifyModal = () => {
+    if (!notifyModal) return;
+    notifyLastFocus = document.activeElement;
+    // A transformed ancestor would make position:fixed relative to the page.
+    appEl.classList.remove('page-enter');
+    notifyModal.hidden = false;
+    document.body.classList.add('modal-open');
+    (notifyEnable || notifyModal.querySelector('[data-action="notify-close"]'))?.focus();
+  };
+
+  if (notifyModal && !wasPrompted()) {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      notifyInput.checked = true;
+      markPrompted();
+    } else {
+      openNotifyModal();
+    }
+  }
+
+  on(document, 'keydown', (event) => {
+    if (event.key === 'Escape') closeNotifyModal();
+  });
+
+  on(notifyModal, 'click', (event) => {
+    if (event.target.closest('[data-action="notify-close"]')) closeNotifyModal();
+  });
+
+  if (notifyEnable) {
+    on(notifyEnable, 'click', async () => {
+      notifyEnable.disabled = true;
+      notifyModalStatus.textContent = '';
+      try {
+        await requestPushPermission();
+        notifyInput.checked = true;
+        markPrompted();
+        notifyModal.hidden = true;
+        document.body.classList.remove('modal-open');
+        showToast('เปิดแจ้งเตือนแล้ว · ระบบจะแจ้งเมื่อถึงคิว');
+      } catch (error) {
+        notifyModalStatus.textContent = error.message;
+      } finally {
+        notifyEnable.disabled = false;
+      }
+    });
+  }
 
   on(form, 'submit', async (event) => {
     event.preventDefault();

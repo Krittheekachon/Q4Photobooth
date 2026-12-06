@@ -63,7 +63,7 @@ test('serverless app uses polling mode and keeps the queue flow', async () => {
 
     const created = await call(base, '/api/rooms', {
       method: 'POST',
-      body: { name: 'ห้องทดสอบ Vercel' }
+      body: { name: 'ห้องทดสอบ Vercel', pin: '1357' }
     });
     assert.equal(created.response.status, 201);
     const code = created.data.room.code;

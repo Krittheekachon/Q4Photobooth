@@ -28,7 +28,7 @@ let demoRoom;
 try {
   demoRoom = await api('/api/rooms', {
     method: 'POST',
-    body: { name: 'บูธรับปริญญา วิทย์ศึกษา' }
+    body: { name: 'บูธรับปริญญา วิทย์ศึกษา', pin: '2468' }
   });
 } catch (error) {
   console.error(`Cannot reach ${base}. Start the server with "npm start" first.`);
@@ -81,7 +81,7 @@ demo.tickets = demoTickets.map((ticket) => ({
 
 const calledRoom = await api('/api/rooms', {
   method: 'POST',
-  body: { name: 'ห้องทดสอบเรียกคิว' }
+  body: { name: 'ห้องทดสอบเรียกคิว', pin: '1357' }
 });
 const calledEntry = await api(`/api/rooms/${calledRoom.room.code}/entries`, {
   method: 'POST',
@@ -142,6 +142,14 @@ async function view(label, url, width, height, options = {}) {
   await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 });
   await page.evaluate(() => document.fonts.ready);
   await new Promise((resolve) => setTimeout(resolve, 900));
+  if (options.dismissModal !== false) {
+    await page.evaluate(() => {
+      const modal = document.getElementById('notify-modal');
+      if (modal && !modal.hidden) {
+        modal.querySelector('[data-action="notify-close"]')?.click();
+      }
+    });
+  }
   await inspect(page, label);
   await page.screenshot({
     path: path.join(shots, `${label}.png`),
@@ -190,6 +198,8 @@ try {
   });
   await createPage.goto(`${demo.base}/host`, { waitUntil: 'networkidle0' });
   await createPage.type('#room-name', 'ห้องสร้างจากหน้าเว็บ');
+  await createPage.type('#room-pin', '8642');
+  await createPage.type('#room-pin-confirm', '8642');
   await createPage.click('#create-room-form button[type="submit"]');
   await createPage.waitForFunction(() => location.pathname.startsWith('/host/r/'), {
     timeout: 20000
@@ -208,6 +218,9 @@ try {
   await view('ui-join-390', `${demo.joinUrl}?preview=1`, 390, 844);
   await view('ui-join-390-full', `${demo.joinUrl}?preview=1`, 390, 844, { fullPage: true });
   await view('ui-join-320', `${demo.joinUrl}?preview=1`, 320, 700);
+  await view('ui-join-notify-modal-390', `${demo.joinUrl}?preview=1`, 390, 844, {
+    dismissModal: false
+  });
 
   await view('ui-host-1440', `${demo.hostUrl}&preview=1`, 1440, 1100);
   await view('ui-host-768', `${demo.hostUrl}&preview=1`, 768, 1024);
@@ -262,6 +275,10 @@ try {
     `${demo.base}/host/r/${calledRoom.room.code}?key=${encodeURIComponent(calledRoom.hostKey)}`,
     { waitUntil: 'domcontentloaded' }
   );
+  await hostPage.waitForSelector('#host-pin');
+  await hostPage.screenshot({ path: path.join(shots, 'ui-host-pin-gate-1440.png') });
+  await hostPage.type('#host-pin', '1357');
+  await hostPage.click('#pin-form button[type="submit"]');
   await hostPage.waitForSelector('[data-action="arrive"]');
   await hostPage.click('[data-action="arrive"]');
   await hostPage.waitForSelector('[data-action="done"]');
@@ -292,6 +309,12 @@ try {
   });
   await flow.goto(`${demo.joinUrl}?preview=1`, { waitUntil: 'networkidle0' });
   await flow.evaluate(() => document.fonts.ready);
+  await flow.evaluate(() => {
+    const modal = document.getElementById('notify-modal');
+    if (modal && !modal.hidden) {
+      modal.querySelector('[data-action="notify-close"]')?.click();
+    }
+  });
   await flow.type('#guest-name', 'ทดสอบระบบ');
   await flow.click('.year-option:nth-child(5)');
   await flow.click('#notify');

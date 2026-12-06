@@ -142,7 +142,8 @@ let CONFIG = {
   years: FALLBACK_YEARS,
   realtime: 'sse',
   pollHostMs: 2500,
-  pollGuestMs: 5000
+  pollGuestMs: 5000,
+  photoDriveUrl: null
 };
 
 const configPromise = (async () => {
@@ -2765,6 +2766,29 @@ function ticketStubMarkup(data) {
     <div class="ticket__stub-note">จองคิวใหม่ได้ที่บูธ</div>`;
 }
 
+function ticketDriveMarkup(data) {
+  const entry = data.entry;
+  if (!['coming', 'serving', 'done'].includes(entry.status) || !CONFIG.photoDriveUrl) return '';
+  const copy =
+    entry.status === 'done'
+      ? 'รูปภาพจะอยู่ในโฟลเดอร์นี้ — สแกนเพื่อเปิด Google Drive'
+      : 'สแกน QR นี้ที่บูธเพื่อเปิดโฟลเดอร์รับรูปภาพ';
+  return `
+    <section class="drive-strip">
+      <div class="drive-strip__copy">
+        <span class="drive-strip__eyebrow">PHOTO DELIVERY</span>
+        <h2>รับรูปภาพของคุณ</h2>
+        <p>${esc(copy)}</p>
+        <a class="btn btn--secondary btn--small" href="${esc(CONFIG.photoDriveUrl)}" target="_blank" rel="noopener">
+          ${icon('external')} เปิด Google Drive
+        </a>
+      </div>
+      <a class="drive-strip__qr" href="${esc(CONFIG.photoDriveUrl)}" target="_blank" rel="noopener" aria-label="เปิดโฟลเดอร์รูปภาพบน Google Drive">
+        <img src="/api/photo-drive/qr.png?size=420" alt="QR Code เปิดโฟลเดอร์รูปภาพ Google Drive" />
+      </a>
+    </section>`;
+}
+
 function ticketMarkup(data) {
   const entry = data.entry;
   const room = data.room;
@@ -2800,6 +2824,7 @@ function ticketMarkup(data) {
           ${ticketStubMarkup(data)}
         </aside>
       </div>
+      ${ticketDriveMarkup(data)}
       <footer class="ticket__foot">
         <span>อัปเดตล่าสุด ${esc(fmtTime(new Date().toISOString()))} · ${esc(room.name)}</span>
         <div class="ticket__foot-actions">

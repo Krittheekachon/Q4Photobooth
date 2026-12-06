@@ -314,6 +314,17 @@ try {
   await view('ui-ticket-called-390', `${calledEntry.ticketUrl}&preview=1`, 390, 844);
   await view('ui-ticket-called-390-full', `${calledEntry.ticketUrl}&preview=1`, 390, 844, { fullPage: true });
 
+  await api(`/api/entries/${calledEntry.ticket.entry.id}/coming`, {
+    method: 'POST',
+    entryToken: calledEntry.token,
+    body: {}
+  });
+  await view('ui-ticket-coming-390', `${calledEntry.ticketUrl}&preview=1`, 390, 844);
+  await view('ui-ticket-coming-390-full', `${calledEntry.ticketUrl}&preview=1`, 390, 844, {
+    fullPage: true
+  });
+  await view('ui-ticket-coming-320', `${calledEntry.ticketUrl}&preview=1`, 320, 700);
+
   await view('ui-poster-1200', `${demo.posterUrl}?preview=1`, 1200, 1400);
 
   const printPage = await browser.newPage();

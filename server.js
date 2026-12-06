@@ -32,6 +32,19 @@ loadDotEnv();
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const DEFAULT_SERVICE_MINUTES = 4;
 const MAX_QUEUE = 200;
+const DEFAULT_PHOTO_DRIVE_URL =
+  'https://drive.google.com/drive/folders/1dNCHDlosiLX82RpiTbkBU57VRcECS1SM';
+
+function photoDriveUrl() {
+  const raw = process.env.PHOTO_DRIVE_URL || DEFAULT_PHOTO_DRIVE_URL;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:') return parsed.toString();
+  } catch {
+    /* Fall back to the event folder below. */
+  }
+  return DEFAULT_PHOTO_DRIVE_URL;
+}
 
 const YEARS = {
   y1: 'ปี 1',
@@ -132,6 +145,7 @@ function createApp(options = {}) {
   const store = options.store || createLocalStore(dataDir);
   const vapid = loadVapid(dataDir, serverless);
   const realtime = store.mode === 'supabase' ? 'poll' : 'sse';
+  const driveUrl = photoDriveUrl();
 
   let pushReady = false;
   let pushError = null;
@@ -528,9 +542,28 @@ function createApp(options = {}) {
       years: Object.entries(YEARS).map(([id, label]) => ({ id, label })),
       realtime,
       pollHostMs: realtime === 'poll' ? 2500 : 0,
-      pollGuestMs: realtime === 'poll' ? 5000 : 0
+      pollGuestMs: realtime === 'poll' ? 5000 : 0,
+      photoDriveUrl: driveUrl
     });
   });
+
+  app.get(
+    '/api/photo-drive/qr.png',
+    ah(async (req, res) => {
+      const requested = Number.parseInt(req.query.size, 10);
+      const size = Math.min(900, Math.max(240, Number.isFinite(requested) ? requested : 420));
+      const buffer = await QRCode.toBuffer(driveUrl, {
+        type: 'png',
+        width: size,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#2A211E', light: '#FFFDFA' }
+      });
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(buffer);
+    })
+  );
 
   // Safe, read-only diagnostics for deployment setup. Secrets are never returned.
   app.get(

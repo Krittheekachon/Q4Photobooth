@@ -1620,6 +1620,18 @@ h1[tabindex="-1"]:focus {
   line-height: 1.6;
 }
 
+.recover-card {
+  margin-top: 18px;
+}
+
+.recover-card .form-card__head {
+  margin-bottom: 18px;
+}
+
+.recover-card .field {
+  margin-bottom: 12px;
+}
+
 .recent-rooms {
   margin-top: 26px;
 }

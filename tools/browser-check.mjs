@@ -225,6 +225,30 @@ try {
   }
   await createPage.screenshot({ path: path.join(shots, 'ui-host-created-1280.png') });
   if (createErrors.length) problems.push(`browser-create-room: ${createErrors.join(' | ')}`);
+
+  const recoveryPage = await browser.newPage();
+  recoveryPage.setDefaultTimeout(20000);
+  await recoveryPage.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
+  const recoveryErrors = [];
+  recoveryPage.on('pageerror', (error) => recoveryErrors.push(error.message));
+  recoveryPage.on('console', (message) => {
+    if (message.type() === 'error') recoveryErrors.push(message.text());
+  });
+  await recoveryPage.goto(`${demo.base}/host`, { waitUntil: 'networkidle0' });
+  await recoveryPage.type('#recover-code', createdPath.split('/').pop());
+  await recoveryPage.type('#recover-pin', '8642');
+  await recoveryPage.click('#recover-form button[type="submit"]');
+  await recoveryPage.waitForFunction(
+    (expected) => location.pathname === expected,
+    { timeout: 20000 },
+    createdPath
+  );
+  await recoveryPage.waitForSelector('#host-current');
+  console.log('browser-recover-room', createdPath);
+  await recoveryPage.screenshot({ path: path.join(shots, 'ui-host-recovered-1280.png') });
+  if (recoveryErrors.length) problems.push(`browser-recover-room: ${recoveryErrors.join(' | ')}`);
+  await recoveryPage.close();
+
   await createPage.close();
 
   await view('ui-join-gate-390', `${demo.base}/join?preview=1`, 390, 844);

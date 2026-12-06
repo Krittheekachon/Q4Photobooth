@@ -1021,6 +1021,50 @@ function renderHostHome() {
             </form>
           </div>
 
+          <div class="form-card recover-card">
+            <div class="form-card__head">
+              <span class="icon-badge">${icon('link')}</span>
+              <div>
+                <h2>เข้าห้องคุมคิวที่มีอยู่</h2>
+                <p>ย้ายเครื่องหรือเครื่องเดิมค้าง ใช้รหัสห้อง + PIN เพื่อเข้าควบคุมต่อ</p>
+              </div>
+            </div>
+            <form id="recover-form" novalidate>
+              <div class="field">
+                <label for="recover-code">รหัสห้อง 5 ตัว</label>
+                <input
+                  id="recover-code"
+                  name="code"
+                  type="text"
+                  maxlength="5"
+                  autocomplete="off"
+                  autocapitalize="characters"
+                  spellcheck="false"
+                  placeholder="เช่น 8DLWL"
+                  required
+                />
+              </div>
+              <div class="field">
+                <label for="recover-pin">PIN 4 หลัก</label>
+                <input
+                  id="recover-pin"
+                  name="pin"
+                  type="password"
+                  inputmode="numeric"
+                  maxlength="4"
+                  autocomplete="current-password"
+                  placeholder="••••"
+                  class="pin-input"
+                  required
+                />
+              </div>
+              <p class="form-status" id="recover-status" role="status"></p>
+              <button class="btn btn--secondary btn--block" type="submit">
+                เข้าห้องคุมคิว ${icon('arrow')}
+              </button>
+            </form>
+          </div>
+
           ${
             rooms.length
               ? `<div class="recent-rooms">
@@ -1118,6 +1162,64 @@ function renderHostHome() {
     sessionStorage.setItem(`pb.hostUnlocked.${result.room.code}`, '1');
     showToast(`เปิดห้อง “${result.room.name}” แล้ว · จำ PIN ${pin} ไว้ด้วย`);
     navigate(`/host/r/${result.room.code}`);
+  });
+
+  const recoverForm = document.getElementById('recover-form');
+  const recoverCode = document.getElementById('recover-code');
+  const recoverPin = document.getElementById('recover-pin');
+  const recoverStatus = document.getElementById('recover-status');
+
+  on(recoverCode, 'input', () => {
+    recoverCode.value = recoverCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+    recoverStatus.textContent = '';
+    recoverStatus.classList.remove('form-status--error');
+  });
+
+  on(recoverPin, 'input', () => {
+    normalizePin(recoverPin);
+    recoverStatus.textContent = '';
+    recoverStatus.classList.remove('form-status--error');
+  });
+
+  on(recoverForm, 'submit', async (event) => {
+    event.preventDefault();
+    const code = recoverCode.value.trim().toUpperCase();
+    const pin = recoverPin.value.trim();
+    if (code.length !== 5) {
+      recoverStatus.textContent = 'กรอกรหัสห้อง 5 ตัว';
+      recoverStatus.classList.add('form-status--error');
+      recoverCode.focus();
+      return;
+    }
+    if (!/^\d{4}$/.test(pin)) {
+      recoverStatus.textContent = 'กรอก PIN 4 หลัก';
+      recoverStatus.classList.add('form-status--error');
+      recoverPin.focus();
+      return;
+    }
+
+    const submit = recoverForm.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      const result = await api(`/api/host/rooms/${code}/unlock`, {
+        method: 'POST',
+        body: { pin }
+      });
+      saveHostRoom(result.room, result.hostKey);
+      markHostUnlocked(code);
+      showToast(`เข้าห้อง “${result.room.name}” แล้ว`);
+      navigate(`/host/r/${code}`);
+    } catch (error) {
+      recoverStatus.textContent =
+        error.status === 401
+          ? 'PIN ไม่ถูกต้อง'
+          : error.status === 404
+            ? 'ไม่พบห้องคิวนี้'
+            : error.message;
+      recoverStatus.classList.add('form-status--error');
+    } finally {
+      submit.disabled = false;
+    }
   });
 }
 

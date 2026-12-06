@@ -1196,7 +1196,7 @@ function renderHostHome() {
       pinBusy = false;
       pinModal.hidden = true;
       document.body.classList.remove('modal-open');
-      showToast(`เปิดห้อง “${result.room.name}” แล้ว · จำ PIN ${firstPin} ไว้ด้วย`);
+      showToast(`เปิดห้อง “${result.room.name}” แล้ว · อย่าลืมจำ PIN ไว้`);
       navigate(`/host/r/${result.room.code}`);
     } catch (error) {
       pinStatus.textContent = error.message || 'เปิดห้องไม่สำเร็จ';
